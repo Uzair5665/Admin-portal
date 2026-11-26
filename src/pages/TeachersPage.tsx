@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Download,
   Edit3,
   Eye,
+  EyeOff,
   Plus,
   Printer,
   Search,
@@ -12,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { useToast } from '../context/ToastContext';
-import { Teacher, TeacherStatus } from '../types/school';
+import { Teacher, TeacherAssignment, TeacherStatus, TeacherType } from '../types/school';
 import { exportToCsv, formatCurrency, formatDateShort } from '../utils/exportPrint';
 import {
   ConfirmDialog,
@@ -34,9 +36,17 @@ const TEACHER_TABS = [
 
 type TeacherTab = (typeof TEACHER_TABS)[number];
 
+type DraftSubjectAssignment = Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>;
+
+function formatTeacherTypeLabel(type: TeacherType): string {
+  if (type === 'Both') return 'Both (Class Incharge + Subject Teacher)';
+  return type;
+}
+
 export const TeachersPage: React.FC = () => {
   const {
     db,
+    activeSession,
     selectedSession,
     selectedSessionId,
     isSelectedSessionReadOnly,
@@ -53,6 +63,7 @@ export const TeachersPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [search, setSearch] = useState('');
+  const [teacherTypeFilter, setTeacherTypeFilter] = useState<'all' | TeacherType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TeacherStatus>('all');
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [page, setPage] = useState(1);
@@ -66,12 +77,16 @@ export const TeachersPage: React.FC = () => {
   const [leaveReason, setLeaveReason] = useState('');
   const [printOpen, setPrintOpen] = useState(false);
 
-  // Form State
+  // Teacher Registration / Edit Form State
   const [fullName, setFullName] = useState('');
   const [gender, setGender] = useState<'Male' | 'Female' | 'Other'>('Male');
   const [dateOfBirth, setDateOfBirth] = useState('1988-05-10');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [defaultPassword, setDefaultPassword] = useState('');
+  const [showDefaultPassword, setShowDefaultPassword] = useState(false);
+  const [teacherType, setTeacherType] = useState<TeacherType>('Subject Teacher');
+  const [formError, setFormError] = useState('');
   const [address, setAddress] = useState('');
   const [qualification, setQualification] = useState('');
   const [specialization, setSpecialization] = useState('');
@@ -79,6 +94,18 @@ export const TeachersPage: React.FC = () => {
   const [joiningDate, setJoiningDate] = useState(new Date().toISOString().slice(0, 10));
   const [baseSalary, setBaseSalary] = useState(70000);
   const [status, setStatus] = useState<TeacherStatus>('Active');
+
+  // Class Incharge Assignment State (when teacherType is 'Class Incharge' or 'Both')
+  const [inchargeSessionId, setInchargeSessionId] = useState('');
+  const [inchargeClassId, setInchargeClassId] = useState('');
+  const [inchargeSectionId, setInchargeSectionId] = useState('');
+
+  // Subject Teacher Assignment Builder State (when teacherType is 'Subject Teacher' or 'Both')
+  const [draftAssignments, setDraftAssignments] = useState<DraftSubjectAssignment[]>([]);
+  const [subAsgSessionId, setSubAsgSessionId] = useState('');
+  const [subAsgClassId, setSubAsgClassId] = useState('');
+  const [subAsgSectionId, setSubAsgSectionId] = useState('');
+  const [subAsgSubjectId, setSubAsgSubjectId] = useState('');
 
   // Assignment Quick Add in Profile
   const [asgSubjectId, setAsgSubjectId] = useState('');
@@ -90,6 +117,17 @@ export const TeachersPage: React.FC = () => {
   const [salAllowances, setSalAllowances] = useState(4000);
   const [salDeductions, setSalDeductions] = useState(0);
 
+  const unlockedSessions = useMemo(
+    () => db.sessions.filter((s) => !isSessionLocked(s.id)),
+    [db.sessions, isSessionLocked]
+  );
+
+  const defaultEditableSessionId = useMemo(() => {
+    if (selectedSessionId && !isSessionLocked(selectedSessionId)) return selectedSessionId;
+    if (activeSession && !isSessionLocked(activeSession.id)) return activeSession.id;
+    return unlockedSessions[0]?.id || db.sessions[0]?.id || '';
+  }, [selectedSessionId, activeSession, unlockedSessions, db.sessions, isSessionLocked]);
+
   const sessionClasses = useMemo(
     () => db.classes.filter((c) => c.sessionId === selectedSessionId).sort((a, b) => a.numericLevel - b.numericLevel),
     [db.classes, selectedSessionId]
@@ -99,17 +137,116 @@ export const TeachersPage: React.FC = () => {
     [db.sections, selectedSessionId]
   );
 
+  // Modal dynamic options for Class Incharge
+  const inchargeClasses = useMemo(
+    () => db.classes.filter((c) => c.sessionId === inchargeSessionId).sort((a, b) => a.numericLevel - b.numericLevel),
+    [db.classes, inchargeSessionId]
+  );
+  const inchargeSections = useMemo(
+    () => db.sections.filter((s) => s.sessionId === inchargeSessionId && s.classId === inchargeClassId),
+    [db.sections, inchargeSessionId, inchargeClassId]
+  );
+
+  const selectedInchargeConflictTeacher = useMemo(() => {
+    if (!inchargeSectionId) return null;
+    const sec = db.sections.find((s) => s.id === inchargeSectionId);
+    if (!sec?.classTeacherId) return null;
+    if (editingTeacher && sec.classTeacherId === editingTeacher.id) return null;
+    return db.teachers.find((t) => t.id === sec.classTeacherId) || null;
+  }, [db.sections, db.teachers, inchargeSectionId, editingTeacher]);
+
+  // Modal dynamic options for Subject Teacher assignments
+  const subAsgClasses = useMemo(
+    () => db.classes.filter((c) => c.sessionId === subAsgSessionId).sort((a, b) => a.numericLevel - b.numericLevel),
+    [db.classes, subAsgSessionId]
+  );
+  const subAsgSections = useMemo(
+    () => db.sections.filter((s) => s.sessionId === subAsgSessionId && s.classId === subAsgClassId),
+    [db.sections, subAsgSessionId, subAsgClassId]
+  );
+
   const teacherRows = useMemo(() => {
     return db.teachers
       .map((teacher) => {
-        const assignments = db.teacherAssignments.filter(
-          (a) => a.teacherId === teacher.id && a.sessionId === selectedSessionId
+        const sessionIncharge = db.sections.filter(
+          (s) => s.classTeacherId === teacher.id && s.sessionId === selectedSessionId
         );
+        const fallbackIncharge =
+          sessionIncharge.length > 0
+            ? sessionIncharge
+            : db.sections.filter((s) => s.classTeacherId === teacher.id && !isSessionLocked(s.sessionId));
+        const inchargeSections = fallbackIncharge;
+
+        const assignments = db.teacherAssignments.filter(
+          (a) =>
+            a.teacherId === teacher.id &&
+            (a.sessionId === selectedSessionId || !isSessionLocked(a.sessionId))
+        );
+
+        const resolvedType: TeacherType =
+          teacher.teacherType ||
+          (inchargeSections.length > 0 && assignments.length > 0
+            ? 'Both'
+            : inchargeSections.length > 0
+              ? 'Class Incharge'
+              : 'Subject Teacher');
+
+        const classIds = Array.from(
+          new Set([
+            ...inchargeSections.map((s) => s.classId),
+            ...assignments.map((a) => a.classId),
+          ])
+        );
+        const classNames = classIds
+          .map((id) => db.classes.find((c) => c.id === id)?.name)
+          .filter((v): v is string => Boolean(v));
+
+        const sectionIds = Array.from(
+          new Set([
+            ...inchargeSections.map((s) => s.id),
+            ...assignments.map((a) => a.sectionId),
+          ])
+        );
+        const sectionLabels = sectionIds
+          .map((id) => {
+            const sec = db.sections.find((s) => s.id === id);
+            if (!sec) return null;
+            const cls = db.classes.find((c) => c.id === sec.classId);
+            const isIncharge = inchargeSections.some((inc) => inc.id === id);
+            const prefix = classIds.length > 1 && cls ? `${cls.name} ` : '';
+            return isIncharge ? `${prefix}${sec.name} (Incharge)` : `${prefix}${sec.name}`;
+          })
+          .filter((v): v is string => Boolean(v));
+
         const subjectIds = Array.from(new Set(assignments.map((a) => a.subjectId)));
-        const subjectNames = subjectIds.map((id) => db.subjects.find((s) => s.id === id)?.name || id);
-        return { teacher, assignments, subjectIds, subjectNames };
+        const subjectNames = subjectIds
+          .map((id) => db.subjects.find((s) => s.id === id)?.name)
+          .filter((v): v is string => Boolean(v));
+
+        const sessionIds = Array.from(
+          new Set([
+            ...inchargeSections.map((s) => s.sessionId),
+            ...assignments.map((a) => a.sessionId),
+          ])
+        );
+        const sessionNames = sessionIds
+          .map((id) => db.sessions.find((s) => s.id === id)?.name)
+          .filter((v): v is string => Boolean(v));
+
+        return {
+          teacher,
+          resolvedType,
+          inchargeSections,
+          assignments,
+          subjectIds,
+          classNames,
+          sectionLabels,
+          subjectNames,
+          sessionNames,
+        };
       })
-      .filter(({ teacher, subjectIds }) => {
+      .filter(({ teacher, resolvedType, subjectIds, classNames, sectionLabels, subjectNames, sessionNames }) => {
+        if (teacherTypeFilter !== 'all' && resolvedType !== teacherTypeFilter) return false;
         if (statusFilter !== 'all' && teacher.status !== statusFilter) return false;
         if (subjectFilter !== 'all' && !subjectIds.includes(subjectFilter)) return false;
         if (search.trim()) {
@@ -117,25 +254,54 @@ export const TeachersPage: React.FC = () => {
           const match =
             teacher.fullName.toLowerCase().includes(q) ||
             teacher.id.toLowerCase().includes(q) ||
+            teacher.email.toLowerCase().includes(q) ||
             teacher.qualification.toLowerCase().includes(q) ||
             teacher.specialization.toLowerCase().includes(q) ||
-            teacher.phone.toLowerCase().includes(q);
+            teacher.phone.toLowerCase().includes(q) ||
+            formatTeacherTypeLabel(resolvedType).toLowerCase().includes(q) ||
+            classNames.some((c) => c.toLowerCase().includes(q)) ||
+            sectionLabels.some((s) => s.toLowerCase().includes(q)) ||
+            subjectNames.some((s) => s.toLowerCase().includes(q)) ||
+            sessionNames.some((s) => s.toLowerCase().includes(q));
           if (!match) return false;
         }
         return true;
       });
-  }, [db.teachers, db.teacherAssignments, db.subjects, selectedSessionId, statusFilter, subjectFilter, search]);
+  }, [
+    db.teachers,
+    db.sections,
+    db.classes,
+    db.teacherAssignments,
+    db.subjects,
+    db.sessions,
+    selectedSessionId,
+    isSessionLocked,
+    teacherTypeFilter,
+    statusFilter,
+    subjectFilter,
+    search,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(teacherRows.length / pageSize));
   const paginatedRows = teacherRows.slice((page - 1) * pageSize, page * pageSize);
 
   const openAddModal = () => {
+    const sesId = defaultEditableSessionId;
+    const firstCls = db.classes
+      .filter((c) => c.sessionId === sesId)
+      .sort((a, b) => a.numericLevel - b.numericLevel)[0];
+    const firstSec = db.sections.find((s) => s.sessionId === sesId && s.classId === firstCls?.id);
+
     setEditingTeacher(null);
     setFullName('');
     setGender('Male');
     setDateOfBirth('1988-05-10');
     setPhone('');
     setEmail('');
+    setDefaultPassword('');
+    setShowDefaultPassword(false);
+    setTeacherType('Subject Teacher');
+    setFormError('');
     setAddress('');
     setQualification('');
     setSpecialization('');
@@ -143,16 +309,63 @@ export const TeachersPage: React.FC = () => {
     setJoiningDate(new Date().toISOString().slice(0, 10));
     setBaseSalary(70000);
     setStatus('Active');
+
+    setInchargeSessionId(sesId);
+    setInchargeClassId(firstCls?.id || '');
+    setInchargeSectionId('');
+
+    setDraftAssignments([]);
+    setSubAsgSessionId(sesId);
+    setSubAsgClassId(firstCls?.id || '');
+    setSubAsgSectionId(firstSec?.id || '');
+    setSubAsgSubjectId('');
+
     setFormOpen(true);
   };
 
   const openEditModal = (t: Teacher) => {
+    const existingIncharge =
+      db.sections.find((s) => s.classTeacherId === t.id && s.sessionId === selectedSessionId) ||
+      db.sections.find((s) => s.classTeacherId === t.id && !isSessionLocked(s.sessionId));
+
+    const existingAssignments = db.teacherAssignments
+      .filter((a) => a.teacherId === t.id && !isSessionLocked(a.sessionId))
+      .map((a) => ({
+        sessionId: a.sessionId,
+        classId: a.classId,
+        sectionId: a.sectionId,
+        subjectId: a.subjectId,
+      }));
+
+    const inferredType: TeacherType =
+      t.teacherType ||
+      (existingIncharge && existingAssignments.length > 0
+        ? 'Both'
+        : existingIncharge
+          ? 'Class Incharge'
+          : 'Subject Teacher');
+
+    const ciSesId = existingIncharge?.sessionId || defaultEditableSessionId;
+    const ciFirstCls = db.classes
+      .filter((c) => c.sessionId === ciSesId)
+      .sort((a, b) => a.numericLevel - b.numericLevel)[0];
+
+    const subSesId = defaultEditableSessionId;
+    const subFirstCls = db.classes
+      .filter((c) => c.sessionId === subSesId)
+      .sort((a, b) => a.numericLevel - b.numericLevel)[0];
+    const subFirstSec = db.sections.find((s) => s.sessionId === subSesId && s.classId === subFirstCls?.id);
+
     setEditingTeacher(t);
     setFullName(t.fullName);
     setGender(t.gender);
     setDateOfBirth(t.dateOfBirth);
     setPhone(t.phone);
     setEmail(t.email);
+    setDefaultPassword('');
+    setShowDefaultPassword(false);
+    setTeacherType(inferredType);
+    setFormError('');
     setAddress(t.address);
     setQualification(t.qualification);
     setSpecialization(t.specialization);
@@ -160,6 +373,17 @@ export const TeachersPage: React.FC = () => {
     setJoiningDate(t.joiningDate);
     setBaseSalary(t.baseSalary);
     setStatus(t.status);
+
+    setInchargeSessionId(ciSesId);
+    setInchargeClassId(existingIncharge?.classId || ciFirstCls?.id || '');
+    setInchargeSectionId(existingIncharge?.id || '');
+
+    setDraftAssignments(existingAssignments);
+    setSubAsgSessionId(subSesId);
+    setSubAsgClassId(subFirstCls?.id || '');
+    setSubAsgSectionId(subFirstSec?.id || '');
+    setSubAsgSubjectId('');
+
     setFormOpen(true);
   };
 
@@ -173,51 +397,189 @@ export const TeachersPage: React.FC = () => {
     setAsgSectionId(firstSec?.id || '');
   };
 
+  const handleAddDraftAssignment = () => {
+    setFormError('');
+    if (!subAsgSessionId || !subAsgClassId || !subAsgSectionId || !subAsgSubjectId) {
+      const msg = 'Please select Academic Session, Class, Section, and Subject before adding.';
+      setFormError(msg);
+      showToast('error', 'Incomplete Assignment', msg);
+      return;
+    }
+    const exists = draftAssignments.some(
+      (a) =>
+        a.sessionId === subAsgSessionId &&
+        a.classId === subAsgClassId &&
+        a.sectionId === subAsgSectionId &&
+        a.subjectId === subAsgSubjectId
+    );
+    if (exists) {
+      const msg = 'This subject assignment is already added for this teacher.';
+      setFormError(msg);
+      showToast('error', 'Duplicate Assignment', msg);
+      return;
+    }
+    setDraftAssignments((prev) => [
+      ...prev,
+      {
+        sessionId: subAsgSessionId,
+        classId: subAsgClassId,
+        sectionId: subAsgSectionId,
+        subjectId: subAsgSubjectId,
+      },
+    ]);
+    setSubAsgSubjectId('');
+  };
+
+  const handleRemoveDraftAssignment = (idx: number) => {
+    setDraftAssignments((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const handleSaveTeacher = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !phone.trim() || !qualification.trim()) {
-      showToast('error', 'Validation Error', 'Teacher name, phone, and qualification are required.');
+    setFormError('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!fullName.trim() || !phone.trim() || !qualification.trim() || !normalizedEmail) {
+      const msg = 'Teacher name, phone, email address, and qualification are required.';
+      setFormError(msg);
+      showToast('error', 'Validation Error', msg);
       return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      const msg = 'Please enter a valid email address format.';
+      setFormError(msg);
+      showToast('error', 'Invalid Email', msg);
+      return;
+    }
+
+    const duplicateEmail = db.teachers.some(
+      (t) => t.id !== editingTeacher?.id && t.email.trim().toLowerCase() === normalizedEmail
+    );
+    if (duplicateEmail) {
+      const msg = 'This email address is already registered to another teacher.';
+      setFormError(msg);
+      showToast('error', 'Duplicate Email', msg);
+      return;
+    }
+
+    if (!editingTeacher) {
+      if (!defaultPassword || defaultPassword.length < 6) {
+        const msg = 'Default password is required and must be at least 6 characters.';
+        setFormError(msg);
+        showToast('error', 'Password Required', msg);
+        return;
+      }
+    } else if (defaultPassword && defaultPassword.length < 6) {
+      const msg = 'New password must be at least 6 characters.';
+      setFormError(msg);
+      showToast('error', 'Invalid Password', msg);
+      return;
+    }
+
+    const needsIncharge = teacherType === 'Class Incharge' || teacherType === 'Both';
+    const needsSubjects = teacherType === 'Subject Teacher' || teacherType === 'Both';
+
+    if (needsIncharge) {
+      if (!editingTeacher && (!inchargeClassId || !inchargeSectionId)) {
+        const msg = 'Please select both Class and Section for the Class Incharge assignment.';
+        setFormError(msg);
+        showToast('error', 'Class Incharge Required', msg);
+        return;
+      }
+      if (inchargeSectionId && selectedInchargeConflictTeacher) {
+        const msg = `Selected section already has a Class Incharge assigned (${selectedInchargeConflictTeacher.fullName}). Choose another section or remove the existing Class Incharge first.`;
+        setFormError(msg);
+        showToast('error', 'Class Incharge Conflict', msg);
+        return;
+      }
+    }
+
+    let finalSubjectAssignments: DraftSubjectAssignment[] = [];
+    if (needsSubjects) {
+      finalSubjectAssignments = [...draftAssignments];
+      if (subAsgSessionId && subAsgClassId && subAsgSectionId && subAsgSubjectId) {
+        const alreadyInList = finalSubjectAssignments.some(
+          (a) =>
+            a.sessionId === subAsgSessionId &&
+            a.classId === subAsgClassId &&
+            a.sectionId === subAsgSectionId &&
+            a.subjectId === subAsgSubjectId
+        );
+        if (!alreadyInList) {
+          finalSubjectAssignments.push({
+            sessionId: subAsgSessionId,
+            classId: subAsgClassId,
+            sectionId: subAsgSectionId,
+            subjectId: subAsgSubjectId,
+          });
+        }
+      }
+    }
+
+    const classInchargePayload =
+      needsIncharge && inchargeSessionId && inchargeClassId && inchargeSectionId
+        ? { sessionId: inchargeSessionId, classId: inchargeClassId, sectionId: inchargeSectionId }
+        : null;
+
     if (editingTeacher) {
-      const res = updateTeacher({
-        ...editingTeacher,
-        fullName: fullName.trim(),
-        gender,
-        dateOfBirth,
-        phone: phone.trim(),
-        email: email.trim(),
-        address: address.trim(),
-        qualification: qualification.trim(),
-        specialization: specialization.trim(),
-        experienceYears: Number(experienceYears) || 0,
-        joiningDate,
-        baseSalary: Number(baseSalary) || 0,
-        status,
-      });
+      const res = updateTeacher(
+        {
+          ...editingTeacher,
+          fullName: fullName.trim(),
+          gender,
+          dateOfBirth,
+          phone: phone.trim(),
+          email: normalizedEmail,
+          teacherType,
+          address: address.trim(),
+          qualification: qualification.trim(),
+          specialization: specialization.trim(),
+          experienceYears: Number(experienceYears) || 0,
+          joiningDate,
+          baseSalary: Number(baseSalary) || 0,
+          status,
+        },
+        defaultPassword ? { password: defaultPassword } : undefined,
+        {
+          classIncharge: classInchargePayload,
+          subjectAssignments: needsSubjects ? finalSubjectAssignments : [],
+        }
+      );
       if (res.ok) {
         showToast('success', 'Teacher Updated', res.message);
         setFormOpen(false);
+      } else {
+        setFormError(res.message);
+        showToast('error', 'Update Failed', res.message);
       }
     } else {
-      const res = addTeacher({
-        fullName: fullName.trim(),
-        gender,
-        dateOfBirth,
-        phone: phone.trim(),
-        email: email.trim() || `${fullName.trim().toLowerCase().replace(/\s+/g, '.')}@masterschool.edu`,
-        address: address.trim(),
-        qualification: qualification.trim(),
-        specialization: specialization.trim() || qualification.trim(),
-        experienceYears: Number(experienceYears) || 0,
-        joiningDate,
-        baseSalary: Number(baseSalary) || 0,
-        status,
-      });
+      const res = addTeacher(
+        {
+          fullName: fullName.trim(),
+          gender,
+          dateOfBirth,
+          phone: phone.trim(),
+          email: normalizedEmail,
+          teacherType,
+          address: address.trim(),
+          qualification: qualification.trim(),
+          specialization: specialization.trim() || qualification.trim(),
+          experienceYears: Number(experienceYears) || 0,
+          joiningDate,
+          baseSalary: Number(baseSalary) || 0,
+          status,
+        },
+        finalSubjectAssignments,
+        { password: defaultPassword },
+        classInchargePayload
+      );
       if (res.ok) {
         showToast('success', 'Teacher Added', res.message);
         setFormOpen(false);
+      } else {
+        setFormError(res.message);
+        showToast('error', 'Registration Failed', res.message);
       }
     }
   };
@@ -225,15 +587,24 @@ export const TeachersPage: React.FC = () => {
   const handleExportCsv = () => {
     exportToCsv(
       `master_school_teachers_${selectedSession.name}.csv`,
-      ['Teacher ID', 'Full Name', 'Qualification', 'Specialization', 'Phone', 'Joining Date', 'Base Salary', 'Status'],
-      teacherRows.map(({ teacher }) => [
-        teacher.id,
+      [
+        'Teacher Name',
+        'Email',
+        'Teacher Type',
+        'Assigned Class',
+        'Assigned Section',
+        'Assigned Subjects',
+        'Academic Session',
+        'Status',
+      ],
+      teacherRows.map(({ teacher, resolvedType, classNames, sectionLabels, subjectNames, sessionNames }) => [
         teacher.fullName,
-        teacher.qualification,
-        teacher.specialization,
-        teacher.phone,
-        teacher.joiningDate,
-        teacher.baseSalary,
+        teacher.email,
+        formatTeacherTypeLabel(resolvedType),
+        classNames.join(', ') || '—',
+        sectionLabels.join(', ') || '—',
+        subjectNames.join(', ') || '—',
+        sessionNames.join(', ') || '—',
         teacher.status,
       ])
     );
@@ -248,7 +619,7 @@ export const TeachersPage: React.FC = () => {
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Teachers Management</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Multi-subject & multi-section faculty assignments · Left teachers retain full historical payroll & records
+            Class Incharges, multi-subject & multi-section faculty assignments · Left teachers retain full historical payroll & records
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -278,7 +649,7 @@ export const TeachersPage: React.FC = () => {
 
       {/* Unified Faculty Workspace */}
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid grid-cols-1 gap-3 border-b border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-800/40">
+        <div className="grid grid-cols-1 gap-3 border-b border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-800/40">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -288,10 +659,24 @@ export const TeachersPage: React.FC = () => {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search by name, Teacher ID, qualification..."
+              placeholder="Search name, email, class, subject..."
               className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-blue-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
           </div>
+          <select
+            value={teacherTypeFilter}
+            onChange={(e) => {
+              setTeacherTypeFilter(e.target.value as 'all' | TeacherType);
+              setPage(1);
+            }}
+            aria-label="Filter by teacher type"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+          >
+            <option value="all">All Teacher Types</option>
+            <option value="Class Incharge">Class Incharge</option>
+            <option value="Subject Teacher">Subject Teacher</option>
+            <option value="Both">Both (Class Incharge + Subject Teacher)</option>
+          </select>
           <select
             value={subjectFilter}
             onChange={(e) => {
@@ -301,7 +686,7 @@ export const TeachersPage: React.FC = () => {
             aria-label="Filter by subject"
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
           >
-            <option value="all">All Assigned Subjects ({selectedSession.name})</option>
+            <option value="all">All Assigned Subjects</option>
             {db.subjects.map((sub) => (
               <option key={sub.id} value={sub.id}>{sub.name} ({sub.code})</option>
             ))}
@@ -321,6 +706,7 @@ export const TeachersPage: React.FC = () => {
             <option value="Left">Left (Preserved History)</option>
           </select>
         </div>
+
         {teacherRows.length === 0 ? (
           <div className="p-6">
             <EmptyState
@@ -333,29 +719,40 @@ export const TeachersPage: React.FC = () => {
           <>
             {/* Mobile Teacher Cards */}
             <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
-              {paginatedRows.map(({ teacher, assignments, subjectNames }) => (
+              {paginatedRows.map(({ teacher, resolvedType, classNames, sectionLabels, subjectNames, sessionNames }) => (
                 <div key={teacher.id} className="space-y-3 p-4 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-mono text-[11px] font-semibold text-blue-800 dark:text-blue-300">{teacher.id}</p>
                       <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{teacher.fullName}</p>
-                      <p className="text-[11px] text-slate-500">{teacher.qualification} · {teacher.phone}</p>
+                      <p className="truncate text-[11px] text-slate-500">{teacher.email}</p>
+                      <p className="text-[11px] font-medium text-blue-900 dark:text-blue-300">
+                        {formatTeacherTypeLabel(resolvedType)}
+                      </p>
                     </div>
                     <StatusLabel status={teacher.status} />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-[11px] dark:bg-slate-800/50">
                     <div>
-                      <span className="text-slate-500">Base Salary:</span>{' '}
-                      <strong className="font-mono tabular-nums">{formatCurrency(teacher.baseSalary, currency)}</strong>
+                      <span className="text-slate-500">Class:</span>{' '}
+                      <strong>{classNames.length > 0 ? classNames.join(', ') : '—'}</strong>
                     </div>
                     <div>
-                      <span className="text-slate-500">Slots:</span>{' '}
-                      <strong className="tabular-nums">{assignments.length}</strong>
+                      <span className="text-slate-500">Section:</span>{' '}
+                      <strong>{sectionLabels.length > 0 ? sectionLabels.join(', ') : '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Session:</span>{' '}
+                      <strong>{sessionNames.length > 0 ? sessionNames.join(', ') : '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Phone:</span>{' '}
+                      <strong>{teacher.phone}</strong>
                     </div>
                     <div className="col-span-2">
                       <span className="text-slate-500">Subjects:</span>{' '}
-                      <strong>{subjectNames.length > 0 ? subjectNames.join(', ') : 'No active assignments'}</strong>
+                      <strong>{subjectNames.length > 0 ? subjectNames.join(', ') : '—'}</strong>
                     </div>
                   </div>
 
@@ -396,39 +793,45 @@ export const TeachersPage: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Teacher ID</th>
-                    <th className="px-4 py-3 font-semibold">Faculty Member</th>
-                    <th className="px-4 py-3 font-semibold">Qualification</th>
-                    <th className="px-4 py-3 font-semibold">Assignments ({selectedSession.name})</th>
-                    <th className="px-4 py-3 text-right font-semibold">Base Salary</th>
+                    <th className="px-4 py-3 font-semibold">Teacher Name</th>
+                    <th className="px-4 py-3 font-semibold">Email</th>
+                    <th className="px-4 py-3 font-semibold">Teacher Type</th>
+                    <th className="px-4 py-3 font-semibold">Assigned Class</th>
+                    <th className="px-4 py-3 font-semibold">Assigned Section</th>
+                    <th className="px-4 py-3 font-semibold">Assigned Subjects</th>
+                    <th className="px-4 py-3 font-semibold">Academic Session</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {paginatedRows.map(({ teacher, assignments, subjectNames }) => (
+                  {paginatedRows.map(({ teacher, resolvedType, classNames, sectionLabels, subjectNames, sessionNames }) => (
                     <tr key={teacher.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3 font-mono font-semibold text-blue-800 tabular-nums dark:text-blue-300">
-                        {teacher.id}
-                      </td>
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-900 dark:text-slate-100">{teacher.fullName}</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">{teacher.phone}</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-slate-800 dark:text-slate-200">{teacher.qualification}</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Joined {formatDateShort(teacher.joiningDate)}</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-slate-800 dark:text-slate-200">
-                          {subjectNames.length > 0 ? subjectNames.join(', ') : 'No active assignments'}
-                        </p>
-                        <p className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                          {assignments.length} class/section slot(s)
+                        <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {teacher.id} · {teacher.qualification}
                         </p>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                        {formatCurrency(teacher.baseSalary, currency)}
+                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">
+                        {teacher.email || '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="inline-block rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300">
+                          {formatTeacherTypeLabel(resolvedType)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">
+                        {classNames.length > 0 ? classNames.join(', ') : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">
+                        {sectionLabels.length > 0 ? sectionLabels.join(', ') : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">
+                        {subjectNames.length > 0 ? subjectNames.join(', ') : '—'}
+                      </td>
+                      <td className="px-4 py-3 font-medium tabular-nums text-slate-700 dark:text-slate-300">
+                        {sessionNames.length > 0 ? sessionNames.join(', ') : '—'}
                       </td>
                       <td className="px-4 py-3">
                         <StatusLabel status={teacher.status} />
@@ -478,8 +881,19 @@ export const TeachersPage: React.FC = () => {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editingTeacher ? `Edit Teacher — ${editingTeacher.id}` : `Add New Teacher (${generateNextTeacherId()})`}
+        maxWidth="max-w-2xl"
       >
-        <form onSubmit={handleSaveTeacher} className="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
+        <form onSubmit={handleSaveTeacher} className="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2" noValidate>
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 sm:col-span-2 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+              <span>{formError}</span>
+            </div>
+          )}
+
           <div className="sm:col-span-2">
             <label className="mb-1 block font-semibold">Full Name *</label>
             <input
@@ -490,6 +904,7 @@ export const TeachersPage: React.FC = () => {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
+
           <div>
             <label className="mb-1 block font-semibold">Gender</label>
             <select
@@ -511,6 +926,7 @@ export const TeachersPage: React.FC = () => {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
+
           <div>
             <label className="mb-1 block font-semibold">Phone *</label>
             <input
@@ -522,14 +938,295 @@ export const TeachersPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="mb-1 block font-semibold">Email</label>
+            <label className="mb-1 block font-semibold">Email Address *</label>
             <input
               type="email"
+              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              placeholder="teacher@masterschool.edu"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
+
+          <div>
+            <label className="mb-1 block font-semibold">
+              {editingTeacher ? 'Reset Password (Optional)' : 'Default Password *'}
+            </label>
+            <div className="relative">
+              <input
+                type={showDefaultPassword ? 'text' : 'password'}
+                required={!editingTeacher}
+                value={defaultPassword}
+                onChange={(e) => setDefaultPassword(e.target.value)}
+                placeholder={editingTeacher ? 'Leave blank to keep existing' : 'Minimum 6 characters'}
+                className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-9 dark:border-slate-700 dark:bg-slate-800"
+              />
+              <button
+                type="button"
+                onClick={() => setShowDefaultPassword((v) => !v)}
+                aria-label={showDefaultPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                {showDefaultPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-semibold">Teacher Type *</label>
+            <select
+              required
+              value={teacherType}
+              onChange={(e) => setTeacherType(e.target.value as TeacherType)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 font-medium dark:border-slate-700 dark:bg-slate-800"
+            >
+              <option value="Class Incharge">Class Incharge</option>
+              <option value="Subject Teacher">Subject Teacher</option>
+              <option value="Both">Both (Class Incharge + Subject Teacher)</option>
+            </select>
+          </div>
+
+          {/* Conditional Class Incharge Assignment */}
+          {(teacherType === 'Class Incharge' || teacherType === 'Both') && (
+            <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 sm:col-span-2 dark:border-blue-900/50 dark:bg-blue-950/20">
+              <div>
+                <h4 className="font-bold text-slate-900 dark:text-slate-100">Class Incharge Assignment</h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Only one Class Incharge can be assigned to a particular class and section for an academic session.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block font-semibold">Academic Session</label>
+                  <select
+                    value={inchargeSessionId}
+                    onChange={(e) => {
+                      const nextSes = e.target.value;
+                      setInchargeSessionId(nextSes);
+                      const nextCls = db.classes
+                        .filter((c) => c.sessionId === nextSes)
+                        .sort((a, b) => a.numericLevel - b.numericLevel)[0];
+                      setInchargeClassId(nextCls?.id || '');
+                      setInchargeSectionId('');
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    {unlockedSessions.map((ses) => (
+                      <option key={ses.id} value={ses.id}>
+                        {ses.name} {ses.status === 'Active' ? '(Active)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold">
+                    Assign Class {editingTeacher ? '' : '*'}
+                  </label>
+                  <select
+                    value={inchargeClassId}
+                    onChange={(e) => {
+                      setInchargeClassId(e.target.value);
+                      setInchargeSectionId('');
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Select Class</option>
+                    {inchargeClasses.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold">
+                    Assign Section {editingTeacher ? '' : '*'}
+                  </label>
+                  <select
+                    value={inchargeSectionId}
+                    onChange={(e) => setInchargeSectionId(e.target.value)}
+                    disabled={!inchargeClassId}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">
+                      {editingTeacher ? '— None / Remove Incharge —' : 'Select Section'}
+                    </option>
+                    {inchargeSections.map((sec) => {
+                      const assignedTeacher = sec.classTeacherId
+                        ? db.teachers.find((t) => t.id === sec.classTeacherId)
+                        : null;
+                      const isOtherTeacher = Boolean(
+                        sec.classTeacherId && (!editingTeacher || sec.classTeacherId !== editingTeacher.id)
+                      );
+                      return (
+                        <option key={sec.id} value={sec.id}>
+                          {sec.name}
+                          {isOtherTeacher
+                            ? ` (Incharge: ${assignedTeacher?.fullName || sec.classTeacherId})`
+                            : sec.classTeacherId === editingTeacher?.id
+                              ? ' (Current)'
+                              : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
+              {selectedInchargeConflictTeacher && (
+                <p className="flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  This section is currently assigned to {selectedInchargeConflictTeacher.fullName}. Select another section or remove their incharge assignment first.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Conditional Subject Teacher Assignments */}
+          {(teacherType === 'Subject Teacher' || teacherType === 'Both') && (
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 sm:col-span-2 dark:border-slate-800 dark:bg-slate-800/40">
+              <div>
+                <h4 className="font-bold text-slate-900 dark:text-slate-100">Subject Teacher Assignment</h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Assign one or more subjects across classes, sections, and academic sessions.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Academic Session</label>
+                  <select
+                    value={subAsgSessionId}
+                    onChange={(e) => {
+                      const nextSes = e.target.value;
+                      setSubAsgSessionId(nextSes);
+                      const nextCls = db.classes
+                        .filter((c) => c.sessionId === nextSes)
+                        .sort((a, b) => a.numericLevel - b.numericLevel)[0];
+                      const nextSec = db.sections.find(
+                        (s) => s.sessionId === nextSes && s.classId === nextCls?.id
+                      );
+                      setSubAsgClassId(nextCls?.id || '');
+                      setSubAsgSectionId(nextSec?.id || '');
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    {unlockedSessions.map((ses) => (
+                      <option key={ses.id} value={ses.id}>
+                        {ses.name} {ses.status === 'Active' ? '(Active)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Class</label>
+                  <select
+                    value={subAsgClassId}
+                    onChange={(e) => {
+                      const nextClsId = e.target.value;
+                      setSubAsgClassId(nextClsId);
+                      const nextSec = db.sections.find(
+                        (s) => s.sessionId === subAsgSessionId && s.classId === nextClsId
+                      );
+                      setSubAsgSectionId(nextSec?.id || '');
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Select Class</option>
+                    {subAsgClasses.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Section</label>
+                  <select
+                    value={subAsgSectionId}
+                    onChange={(e) => setSubAsgSectionId(e.target.value)}
+                    disabled={!subAsgClassId}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Select Section</option>
+                    {subAsgSections.map((sec) => (
+                      <option key={sec.id} value={sec.id}>
+                        {sec.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Subject</label>
+                  <select
+                    value={subAsgSubjectId}
+                    onChange={(e) => setSubAsgSubjectId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Select Subject</option>
+                    {db.subjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.name} ({sub.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={handleAddDraftAssignment}
+                    className="flex w-full items-center justify-center gap-1 rounded-lg bg-blue-900 px-3 py-1.5 font-semibold text-white hover:bg-blue-950"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add
+                  </button>
+                </div>
+              </div>
+
+              {draftAssignments.length > 0 && (
+                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-300">
+                      <tr>
+                        <th className="px-3 py-1.5 font-semibold">Session</th>
+                        <th className="px-3 py-1.5 font-semibold">Class</th>
+                        <th className="px-3 py-1.5 font-semibold">Section</th>
+                        <th className="px-3 py-1.5 font-semibold">Subject</th>
+                        <th className="px-3 py-1.5 text-right font-semibold">Remove</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {draftAssignments.map((asg, idx) => {
+                        const ses = db.sessions.find((s) => s.id === asg.sessionId);
+                        const cls = db.classes.find((c) => c.id === asg.classId);
+                        const sec = db.sections.find((s) => s.id === asg.sectionId);
+                        const sub = db.subjects.find((s) => s.id === asg.subjectId);
+                        return (
+                          <tr key={`${asg.sessionId}-${asg.classId}-${asg.sectionId}-${asg.subjectId}`}>
+                            <td className="px-3 py-1.5 font-medium">{ses?.name || asg.sessionId}</td>
+                            <td className="px-3 py-1.5">{cls?.name || asg.classId}</td>
+                            <td className="px-3 py-1.5">{sec?.name || asg.sectionId}</td>
+                            <td className="px-3 py-1.5 font-semibold">
+                              {sub ? `${sub.name} (${sub.code})` : asg.subjectId}
+                            </td>
+                            <td className="px-3 py-1.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveDraftAssignment(idx)}
+                                aria-label="Remove subject assignment"
+                                className="text-red-600 hover:text-red-800 dark:text-red-400"
+                              >
+                                <Trash2 className="inline h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <label className="mb-1 block font-semibold">Qualification *</label>
             <input
@@ -623,6 +1320,14 @@ export const TeachersPage: React.FC = () => {
           const currentTeacher = db.teachers.find((t) => t.id === profileTeacher.id) || profileTeacher;
           const allAssignments = db.teacherAssignments.filter((a) => a.teacherId === currentTeacher.id);
           const sessionAssignments = allAssignments.filter((a) => a.sessionId === selectedSessionId);
+          const inchargeList = db.sections.filter((s) => s.classTeacherId === currentTeacher.id);
+          const resolvedType: TeacherType =
+            currentTeacher.teacherType ||
+            (inchargeList.length > 0 && allAssignments.length > 0
+              ? 'Both'
+              : inchargeList.length > 0
+                ? 'Class Incharge'
+                : 'Subject Teacher');
           const salaries = db.teacherSalaries.filter((s) => s.teacherId === currentTeacher.id);
           const attendance = db.teacherAttendance.filter((a) => a.teacherId === currentTeacher.id);
           const empEvents = db.teacherEmploymentEvents.filter((e) => e.teacherId === currentTeacher.id);
@@ -633,7 +1338,9 @@ export const TeachersPage: React.FC = () => {
                 <div>
                   <p className="font-mono font-bold text-blue-900 dark:text-blue-300">{currentTeacher.id}</p>
                   <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{currentTeacher.fullName}</h3>
-                  <p className="text-slate-500">{currentTeacher.qualification} · {currentTeacher.specialization}</p>
+                  <p className="text-slate-500">
+                    {formatTeacherTypeLabel(resolvedType)} · {currentTeacher.qualification}
+                  </p>
                 </div>
                 <StatusLabel status={currentTeacher.status} />
               </div>
@@ -676,12 +1383,14 @@ export const TeachersPage: React.FC = () => {
               {profileTab === 'Personal Information' && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Teacher ID:</span> <strong className="font-mono">{currentTeacher.id}</strong></div>
+                  <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Teacher Type:</span> <strong>{formatTeacherTypeLabel(resolvedType)}</strong></div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Joining Date:</span> <strong>{formatDateShort(currentTeacher.joiningDate)}</strong></div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Phone:</span> <strong>{currentTeacher.phone}</strong></div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Email:</span> <strong>{currentTeacher.email}</strong></div>
+                  <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Credential Status:</span> <strong>{currentTeacher.hasPassword ? 'Password Configured' : 'Default Not Set'}</strong></div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Qualification:</span> <strong>{currentTeacher.qualification}</strong></div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><span className="text-slate-500">Experience:</span> <strong>{currentTeacher.experienceYears} years</strong></div>
-                  <div className="rounded-lg border border-slate-200 p-3 sm:col-span-2 dark:border-slate-800"><span className="text-slate-500">Address:</span> <strong>{currentTeacher.address}</strong></div>
+                  <div className="rounded-lg border border-slate-200 p-3 sm:col-span-2 dark:border-slate-800"><span className="text-slate-500">Address:</span> <strong>{currentTeacher.address || '—'}</strong></div>
                 </div>
               )}
 
@@ -954,22 +1663,26 @@ export const TeachersPage: React.FC = () => {
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b-2 border-slate-300 bg-slate-100">
-              <th className="p-2">Teacher ID</th>
-              <th className="p-2">Name</th>
-              <th className="p-2">Qualification</th>
-              <th className="p-2">Phone</th>
-              <th className="p-2">Joining Date</th>
+              <th className="p-2">Teacher Name</th>
+              <th className="p-2">Email</th>
+              <th className="p-2">Teacher Type</th>
+              <th className="p-2">Assigned Class</th>
+              <th className="p-2">Assigned Section</th>
+              <th className="p-2">Assigned Subjects</th>
+              <th className="p-2">Academic Session</th>
               <th className="p-2">Status</th>
             </tr>
           </thead>
           <tbody>
-            {teacherRows.map(({ teacher }) => (
+            {teacherRows.map(({ teacher, resolvedType, classNames, sectionLabels, subjectNames, sessionNames }) => (
               <tr key={teacher.id} className="border-b border-slate-200">
-                <td className="p-2 font-mono">{teacher.id}</td>
                 <td className="p-2 font-semibold">{teacher.fullName}</td>
-                <td className="p-2">{teacher.qualification}</td>
-                <td className="p-2">{teacher.phone}</td>
-                <td className="p-2 tabular-nums">{formatDateShort(teacher.joiningDate)}</td>
+                <td className="p-2">{teacher.email}</td>
+                <td className="p-2">{formatTeacherTypeLabel(resolvedType)}</td>
+                <td className="p-2">{classNames.join(', ') || '—'}</td>
+                <td className="p-2">{sectionLabels.join(', ') || '—'}</td>
+                <td className="p-2">{subjectNames.join(', ') || '—'}</td>
+                <td className="p-2 tabular-nums">{sessionNames.join(', ') || '—'}</td>
                 <td className="p-2">{teacher.status}</td>
               </tr>
             ))}

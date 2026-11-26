@@ -1324,13 +1324,23 @@ export const StudentsPage: React.FC = () => {
                           {stuMarks.map((m) => {
                             const ex = db.exams.find((e) => e.id === m.examId);
                             const sub = db.subjects.find((s) => s.id === m.subjectId);
-                            const pct = m.maxMarks > 0 ? Math.round((m.obtainedMarks / m.maxMarks) * 100) : 0;
+                            const fmCfg = (db.subjectFullMarks || []).find(
+                              (f) =>
+                                f.sessionId === m.sessionId &&
+                                f.classId === m.classId &&
+                                f.sectionId === m.sectionId &&
+                                f.subjectId === m.subjectId
+                            );
+                            const exCfg = ex?.subjects.find((s) => s.subjectId === m.subjectId);
+                            const effMax = fmCfg?.fullMarks || exCfg?.maxMarks || m.maxMarks || 100;
+                            const effObt = Math.min(Math.max(0, m.obtainedMarks), effMax);
+                            const pct = effMax > 0 ? Math.round((effObt / effMax) * 1000) / 10 : 0;
                             const { grade, passed } = calculateGrade(pct, db.settings.examSettings);
                             return (
                               <tr key={m.id}>
                                 <td className="px-3 py-2 font-medium">{ex?.name || m.examId}</td>
                                 <td className="px-3 py-2">{sub?.name || m.subjectId}</td>
-                                <td className="px-3 py-2 text-right font-mono tabular-nums">{m.obtainedMarks} / {m.maxMarks}</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{effObt} / {effMax}</td>
                                 <td className="px-3 py-2 text-right tabular-nums">{pct}%</td>
                                 <td className="px-3 py-2 font-semibold">{grade} ({passed ? 'Pass' : 'Fail'})</td>
                               </tr>

@@ -16,6 +16,7 @@ import {
   StudentAttendanceRecord,
   StudentEnrollment,
   Subject,
+  SubjectFullMarksConfig,
   Teacher,
   TeacherAssignment,
   TeacherAttendanceRecord,
@@ -45,6 +46,7 @@ export interface SchoolDatabase {
   feeChallans: FeeChallan[];
   exams: Exam[];
   examMarks: ExamMarkRecord[];
+  subjectFullMarks: SubjectFullMarksConfig[];
   timetable: TimetableEntry[];
   notices: Notice[];
   activityLogs: ActivityLog[];
@@ -921,6 +923,15 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       ],
       status: 'Scheduled',
     },
+  ],
+
+  subjectFullMarks: [
+    { id: 'SFM-25-9A-ENG', sessionId: 'SES-2025-26', classId: 'CLS-25-9', sectionId: 'SEC-25-9A', subjectId: 'SUB-ENG', fullMarks: 100, updatedAt: '2025-10-01' },
+    { id: 'SFM-25-9A-MTH', sessionId: 'SES-2025-26', classId: 'CLS-25-9', sectionId: 'SEC-25-9A', subjectId: 'SUB-MTH', fullMarks: 100, updatedAt: '2025-10-01' },
+    { id: 'SFM-25-9A-PHY', sessionId: 'SES-2025-26', classId: 'CLS-25-9', sectionId: 'SEC-25-9A', subjectId: 'SUB-PHY', fullMarks: 100, updatedAt: '2025-10-01' },
+    { id: 'SFM-25-9A-CHM', sessionId: 'SES-2025-26', classId: 'CLS-25-9', sectionId: 'SEC-25-9A', subjectId: 'SUB-CHM', fullMarks: 100, updatedAt: '2025-10-01' },
+    { id: 'SFM-25-9A-CSC', sessionId: 'SES-2025-26', classId: 'CLS-25-9', sectionId: 'SEC-25-9A', subjectId: 'SUB-CSC', fullMarks: 100, updatedAt: '2025-10-01' },
+    { id: 'SFM-25-9A-URD', sessionId: 'SES-2025-26', classId: 'CLS-25-9', sectionId: 'SEC-25-9A', subjectId: 'SUB-URD', fullMarks: 100, updatedAt: '2025-10-01' },
   ],
 
   examMarks: [

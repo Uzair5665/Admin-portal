@@ -19,8 +19,10 @@ import {
   Student,
   StudentEnrollment,
   Subject,
+  SubjectFullMarksConfig,
   Teacher,
   TeacherAssignment,
+  TeacherCredential,
   TeacherSalaryRecord,
   TeacherStatus,
   TimetableEntry,
@@ -31,9 +33,36 @@ const DB_STORAGE_KEY = 'mss_admin_portal_db_v1';
 const AUTH_STORAGE_KEY = 'mss_admin_auth_v2';
 const LEGACY_AUTH_STORAGE_KEY = 'mss_admin_demo_auth_v1';
 const ADMIN_PWD_STORAGE_KEY = 'mss_admin_demo_pwd_v1';
+const TEACHER_CREDENTIALS_STORAGE_KEY = 'mss_teacher_credentials_v1';
 const SESSIONS_FILTER_STORAGE_KEY = 'mss_sessions_page_filter_v1';
 const DEMO_ADMIN_EMAIL = 'admin@test.com';
 const DEMO_ADMIN_PASSWORD = '123456';
+
+function loadTeacherCredentials(): Record<string, TeacherCredential> {
+  try {
+    const raw = localStorage.getItem(TEACHER_CREDENTIALS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, TeacherCredential>;
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return {};
+}
+
+function saveTeacherCredential(cred: TeacherCredential): boolean {
+  try {
+    const current = loadTeacherCredentials();
+    current[cred.teacherId] = cred;
+    localStorage.setItem(TEACHER_CREDENTIALS_STORAGE_KEY, JSON.stringify(current));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface AuthState {
   isAuthenticated: boolean;
@@ -59,6 +88,8 @@ interface SchoolContextValue {
   sessionsPageFilter: string;
   setSessionsPageFilter: (value: string) => void;
   login: (email: string, password: string) => Promise<ActionResult>;
+  verifyAdminRecoveryEmail: (email: string) => ActionResult;
+  resetAdminPasswordByEmail: (email: string, newPassword: string, confirmPassword: string) => Promise<ActionResult>;
   logout: () => void;
   resetDemoData: () => void;
 
@@ -102,10 +133,19 @@ interface SchoolContextValue {
   // Teachers (Module 4)
   generateNextTeacherId: () => string;
   addTeacher: (
-    teacher: Omit<Teacher, 'id'>,
-    initialAssignments?: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[]
+    teacher: Omit<Teacher, 'id' | 'hasPassword'>,
+    initialAssignments?: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[],
+    credentials?: { password: string; confirmPassword?: string },
+    classIncharge?: { sessionId: string; classId: string; sectionId: string } | null
   ) => ActionResult & { teacherId?: string };
-  updateTeacher: (teacher: Teacher) => ActionResult;
+  updateTeacher: (
+    teacher: Teacher,
+    credentials?: { password?: string; confirmPassword?: string },
+    assignmentSync?: {
+      classIncharge?: { sessionId: string; classId: string; sectionId: string } | null;
+      subjectAssignments?: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[];
+    }
+  ) => ActionResult;
   changeTeacherStatus: (teacherId: string, status: TeacherStatus, reason?: string) => ActionResult;
   addTeacherAssignment: (assignment: Omit<TeacherAssignment, 'id' | 'assignedDate'>) => ActionResult;
   removeTeacherAssignment: (assignmentId: string) => ActionResult;
@@ -138,7 +178,7 @@ interface SchoolContextValue {
     department: string;
     type: 'Core' | 'Elective';
     defaultMaxMarks: number;
-    defaultPassMarks: number;
+    defaultPassMarks?: number;
     status: 'Active' | 'Inactive';
     sessionId: string;
     classId: string;
@@ -174,8 +214,13 @@ interface SchoolContextValue {
 
   // Fees (Module 11)
   saveFeeStructure: (structure: Omit<FeeStructure, 'id'> & { id?: string }) => ActionResult;
-  generateFeeChallan: (challan: Omit<FeeChallan, 'id' | 'challanNumber' | 'payments' | 'paidAmount' | 'status'>) => ActionResult;
-  recordFeePayment: (challanId: string, payment: Omit<FeePaymentEntry, 'id' | 'receiptNumber'>) => ActionResult;
+  generateFeeChallan: (
+    challan: Omit<FeeChallan, 'id' | 'challanNumber' | 'payments' | 'paidAmount' | 'status'>
+  ) => ActionResult & { challan?: FeeChallan };
+  recordFeePayment: (
+    challanId: string,
+    payment: Omit<FeePaymentEntry, 'id' | 'receiptNumber'> & { receiptNumber?: string }
+  ) => ActionResult & { updatedChallan?: FeeChallan; paymentEntry?: FeePaymentEntry };
   updateChallanAdjustments: (challanId: string, discount: number, fine: number) => ActionResult;
 
   // Exams & Results (Module 12)
@@ -183,6 +228,14 @@ interface SchoolContextValue {
   updateExam: (exam: Exam) => ActionResult;
   deleteExam: (examId: string) => ActionResult;
   saveExamMarks: (records: Omit<ExamMarkRecord, 'id'>[]) => ActionResult;
+  saveSubjectFullMarks: (payload: {
+    sessionId: string;
+    classId: string;
+    sectionId: string;
+    subjectId: string;
+    fullMarks: number;
+  }) => ActionResult;
+  deleteSubjectFullMarks: (configId: string) => ActionResult;
 
   // Timetable (Module 13)
   addTimetableEntry: (entry: Omit<TimetableEntry, 'id'>) => ActionResult;
@@ -274,6 +327,7 @@ function loadInitialDb(): SchoolDatabase {
           schoolLogo: OFFICIAL_SCHOOL_LOGO,
           adminProfile: rawAdmin as SchoolSettings['adminProfile'],
         };
+        parsed.subjectFullMarks = Array.isArray(parsed.subjectFullMarks) ? parsed.subjectFullMarks : [];
         return parsed;
       }
     }
@@ -481,6 +535,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDb(INITIAL_SEED_DATA);
     try {
       localStorage.removeItem(ADMIN_PWD_STORAGE_KEY);
+      localStorage.removeItem(TEACHER_CREDENTIALS_STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }
@@ -653,6 +708,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         classes: prev.classes.filter((c) => c.sessionId !== sessionId),
         sections: prev.sections.filter((s) => s.sessionId !== sessionId),
         feeStructures: prev.feeStructures.filter((f) => f.sessionId !== sessionId),
+        subjectFullMarks: prev.subjectFullMarks.filter((f) => f.sessionId !== sessionId),
         activityLogs: logActivity('Sessions', `Deleted academic session ${target.name}.`, prev),
       }));
 
@@ -1077,21 +1133,117 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addTeacher = useCallback(
     (
-      teacherData: Omit<Teacher, 'id'>,
-      initialAssignments: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[] = []
+      teacherData: Omit<Teacher, 'id' | 'hasPassword'>,
+      initialAssignments: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[] = [],
+      credentials?: { password: string; confirmPassword?: string },
+      classIncharge?: { sessionId: string; classId: string; sectionId: string } | null
     ): ActionResult & { teacherId?: string } => {
+      const normalizedEmail = teacherData.email.trim().toLowerCase();
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return { ok: false, message: 'Please provide a valid email address for the teacher.' };
+      }
+      const dupEmail = db.teachers.some((t) => t.email.trim().toLowerCase() === normalizedEmail);
+      if (dupEmail) {
+        return { ok: false, message: 'A teacher record with this email address already exists.' };
+      }
+
+      if (credentials) {
+        if (!credentials.password || credentials.password.length < 6) {
+          return { ok: false, message: 'Default password must be at least 6 characters long.' };
+        }
+        if (credentials.confirmPassword !== undefined && credentials.password !== credentials.confirmPassword) {
+          return { ok: false, message: 'Default password and confirm password do not match.' };
+        }
+      }
+
+      const wantsIncharge = teacherData.teacherType === 'Class Incharge' || teacherData.teacherType === 'Both';
+      if (wantsIncharge && classIncharge?.sectionId) {
+        if (isSessionLocked(classIncharge.sessionId)) {
+          return { ok: false, message: 'Cannot assign Class Incharge in a Closed or Archived session.' };
+        }
+        const targetSec = db.sections.find(
+          (s) =>
+            s.id === classIncharge.sectionId &&
+            s.classId === classIncharge.classId &&
+            s.sessionId === classIncharge.sessionId
+        );
+        if (!targetSec) {
+          return { ok: false, message: 'Selected Class and Section were not found for this Academic Session.' };
+        }
+        if (targetSec.classTeacherId) {
+          const existingIncharge = db.teachers.find((t) => t.id === targetSec.classTeacherId);
+          return {
+            ok: false,
+            message: `${targetSec.name} already has a Class Incharge assigned (${existingIncharge?.fullName || targetSec.classTeacherId}). Only one Class Incharge is allowed per class and section.`,
+          };
+        }
+      }
+
       const id = generateNextTeacherId();
       const today = new Date().toISOString().slice(0, 10);
-      const newTeacher: Teacher = { ...teacherData, id };
-      const assignments: TeacherAssignment[] = initialAssignments.map((a, idx) => ({
+      const newTeacher: Teacher = {
+        ...teacherData,
+        email: normalizedEmail,
+        hasPassword: Boolean(credentials?.password),
+        id,
+      };
+
+      if (credentials?.password) {
+        const saved = saveTeacherCredential({
+          teacherId: id,
+          email: normalizedEmail,
+          password: credentials.password,
+          updatedAt: new Date().toISOString(),
+        });
+        if (!saved) {
+          return { ok: false, message: 'Unable to save teacher credentials in browser storage.' };
+        }
+      }
+
+      const uniqueAssignments: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[] = [];
+      initialAssignments.forEach((a) => {
+        if (
+          a.sessionId &&
+          a.classId &&
+          a.sectionId &&
+          a.subjectId &&
+          !isSessionLocked(a.sessionId) &&
+          !uniqueAssignments.some(
+            (u) =>
+              u.sessionId === a.sessionId &&
+              u.classId === a.classId &&
+              u.sectionId === a.sectionId &&
+              u.subjectId === a.subjectId
+          )
+        ) {
+          uniqueAssignments.push(a);
+        }
+      });
+
+      const assignments: TeacherAssignment[] = uniqueAssignments.map((a, idx) => ({
         ...a,
         id: `TAS-${Date.now()}-${idx}`,
         teacherId: id,
         assignedDate: today,
       }));
+
       setDb((prev) => ({
         ...prev,
         teachers: [newTeacher, ...prev.teachers],
+        sections:
+          wantsIncharge && classIncharge?.sectionId
+            ? prev.sections.map((s) =>
+                s.id === classIncharge.sectionId ? { ...s, classTeacherId: id } : s
+              )
+            : prev.sections,
+        classes:
+          assignments.length > 0
+            ? prev.classes.map((c) => {
+                const extraSubIds = assignments.filter((a) => a.classId === c.id).map((a) => a.subjectId);
+                if (extraSubIds.length === 0) return c;
+                return { ...c, subjectIds: Array.from(new Set([...c.subjectIds, ...extraSubIds])) };
+              })
+            : prev.classes,
         teacherAssignments: [...assignments, ...prev.teacherAssignments],
         teacherEmploymentEvents: [
           {
@@ -1108,19 +1260,178 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
       return { ok: true, message: `Teacher ${newTeacher.fullName} registered (${id}).`, teacherId: id };
     },
-    [activeSession?.id, selectedSession.id, generateNextTeacherId, logActivity]
+    [activeSession?.id, selectedSession.id, db.teachers, db.sections, generateNextTeacherId, isSessionLocked, logActivity]
   );
 
   const updateTeacher = useCallback(
-    (teacher: Teacher): ActionResult => {
-      setDb((prev) => ({
-        ...prev,
-        teachers: prev.teachers.map((t) => (t.id === teacher.id ? teacher : t)),
-        activityLogs: logActivity('Teachers', `Updated teacher profile ${teacher.fullName} (${teacher.id}).`, prev),
-      }));
-      return { ok: true, message: `Teacher ${teacher.fullName} updated.` };
+    (
+      teacher: Teacher,
+      credentials?: { password?: string; confirmPassword?: string },
+      assignmentSync?: {
+        classIncharge?: { sessionId: string; classId: string; sectionId: string } | null;
+        subjectAssignments?: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[];
+      }
+    ): ActionResult => {
+      const normalizedEmail = teacher.email.trim().toLowerCase();
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return { ok: false, message: 'Please provide a valid email address for the teacher.' };
+      }
+      const dupEmail = db.teachers.some(
+        (t) => t.id !== teacher.id && t.email.trim().toLowerCase() === normalizedEmail
+      );
+      if (dupEmail) {
+        return { ok: false, message: 'Another teacher record is already using this email address.' };
+      }
+
+      const hasNewPassword = Boolean(credentials?.password);
+      if (credentials?.password || credentials?.confirmPassword) {
+        if ((credentials.password || '').length < 6) {
+          return { ok: false, message: 'New password must be at least 6 characters long.' };
+        }
+        if (credentials.confirmPassword !== undefined && credentials.password !== credentials.confirmPassword) {
+          return { ok: false, message: 'New password and confirm password do not match.' };
+        }
+      }
+
+      const wantsIncharge = teacher.teacherType === 'Class Incharge' || teacher.teacherType === 'Both';
+      const ci = assignmentSync?.classIncharge;
+      if (assignmentSync && wantsIncharge && ci?.sectionId) {
+        const targetSec = db.sections.find(
+          (s) => s.id === ci.sectionId && s.classId === ci.classId && s.sessionId === ci.sessionId
+        );
+        if (!targetSec) {
+          return { ok: false, message: 'Selected Class and Section were not found for Class Incharge assignment.' };
+        }
+        if (targetSec.classTeacherId && targetSec.classTeacherId !== teacher.id) {
+          const existingIncharge = db.teachers.find((t) => t.id === targetSec.classTeacherId);
+          return {
+            ok: false,
+            message: `${targetSec.name} already has a Class Incharge assigned (${existingIncharge?.fullName || targetSec.classTeacherId}). Remove or reassign the existing Class Incharge first.`,
+          };
+        }
+      }
+
+      const existingCreds = loadTeacherCredentials();
+      const prevCred = existingCreds[teacher.id];
+      if (hasNewPassword && credentials?.password) {
+        const saved = saveTeacherCredential({
+          teacherId: teacher.id,
+          email: normalizedEmail,
+          password: credentials.password,
+          updatedAt: new Date().toISOString(),
+        });
+        if (!saved) {
+          return { ok: false, message: 'Unable to save updated teacher credentials in browser storage.' };
+        }
+      } else if (prevCred && prevCred.email !== normalizedEmail) {
+        saveTeacherCredential({
+          ...prevCred,
+          email: normalizedEmail,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      const updatedTeacher: Teacher = {
+        ...teacher,
+        email: normalizedEmail,
+        hasPassword: hasNewPassword ? true : Boolean(teacher.hasPassword || prevCred?.password),
+      };
+
+      const today = new Date().toISOString().slice(0, 10);
+
+      setDb((prev) => {
+        let nextSections = prev.sections;
+        if (assignmentSync && 'classIncharge' in assignmentSync) {
+          if (!wantsIncharge || !ci || !ci.sectionId) {
+            nextSections = prev.sections.map((s) =>
+              s.classTeacherId === updatedTeacher.id && !isSessionLocked(s.sessionId)
+                ? { ...s, classTeacherId: undefined }
+                : s
+            );
+          } else {
+            nextSections = prev.sections.map((s) => {
+              if (s.id === ci.sectionId) {
+                return { ...s, classTeacherId: updatedTeacher.id };
+              }
+              if (s.classTeacherId === updatedTeacher.id && !isSessionLocked(s.sessionId)) {
+                return { ...s, classTeacherId: undefined };
+              }
+              return s;
+            });
+          }
+        }
+
+        let nextAssignments = prev.teacherAssignments;
+        let nextClasses = prev.classes;
+        if (assignmentSync && assignmentSync.subjectAssignments !== undefined) {
+          const otherTeachersAssignments = prev.teacherAssignments.filter(
+            (a) => a.teacherId !== updatedTeacher.id
+          );
+          const lockedTeacherAssignments = prev.teacherAssignments.filter(
+            (a) => a.teacherId === updatedTeacher.id && isSessionLocked(a.sessionId)
+          );
+          const existingUnlocked = prev.teacherAssignments.filter(
+            (a) => a.teacherId === updatedTeacher.id && !isSessionLocked(a.sessionId)
+          );
+
+          const dedupedDraft: Omit<TeacherAssignment, 'id' | 'teacherId' | 'assignedDate'>[] = [];
+          assignmentSync.subjectAssignments.forEach((a) => {
+            if (
+              a.sessionId &&
+              a.classId &&
+              a.sectionId &&
+              a.subjectId &&
+              !isSessionLocked(a.sessionId) &&
+              !dedupedDraft.some(
+                (u) =>
+                  u.sessionId === a.sessionId &&
+                  u.classId === a.classId &&
+                  u.sectionId === a.sectionId &&
+                  u.subjectId === a.subjectId
+              )
+            ) {
+              dedupedDraft.push(a);
+            }
+          });
+
+          const rebuiltUnlocked: TeacherAssignment[] = dedupedDraft.map((a, idx) => {
+            const match = existingUnlocked.find(
+              (ex) =>
+                ex.sessionId === a.sessionId &&
+                ex.classId === a.classId &&
+                ex.sectionId === a.sectionId &&
+                ex.subjectId === a.subjectId
+            );
+            return (
+              match || {
+                ...a,
+                id: `TAS-${Date.now()}-${idx}`,
+                teacherId: updatedTeacher.id,
+                assignedDate: today,
+              }
+            );
+          });
+
+          nextAssignments = [...rebuiltUnlocked, ...lockedTeacherAssignments, ...otherTeachersAssignments];
+          nextClasses = prev.classes.map((c) => {
+            const extraSubIds = rebuiltUnlocked.filter((a) => a.classId === c.id).map((a) => a.subjectId);
+            if (extraSubIds.length === 0) return c;
+            return { ...c, subjectIds: Array.from(new Set([...c.subjectIds, ...extraSubIds])) };
+          });
+        }
+
+        return {
+          ...prev,
+          teachers: prev.teachers.map((t) => (t.id === updatedTeacher.id ? updatedTeacher : t)),
+          sections: nextSections,
+          classes: nextClasses,
+          teacherAssignments: nextAssignments,
+          activityLogs: logActivity('Teachers', `Updated teacher profile ${updatedTeacher.fullName} (${updatedTeacher.id}).`, prev),
+        };
+      });
+      return { ok: true, message: `Teacher ${updatedTeacher.fullName} updated.` };
     },
-    [logActivity]
+    [db.teachers, db.sections, isSessionLocked, logActivity]
   );
 
   const changeTeacherStatus = useCallback(
@@ -1450,7 +1761,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       department: string;
       type: 'Core' | 'Elective';
       defaultMaxMarks: number;
-      defaultPassMarks: number;
+      defaultPassMarks?: number;
       status: 'Active' | 'Inactive';
       sessionId: string;
       classId: string;
@@ -1905,68 +2216,120 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [isSessionLocked, logActivity]
   );
 
+  const computeChallanStatus = (totalAmount: number, paidAmount: number, dueDate: string): FeeChallan['status'] => {
+    if (paidAmount >= totalAmount && totalAmount > 0) return 'Paid';
+    if (paidAmount > 0) return 'Partially Paid';
+    const today = new Date().toISOString().slice(0, 10);
+    if (dueDate && dueDate < today) return 'Overdue';
+    return 'Unpaid';
+  };
+
   const generateFeeChallan = useCallback(
-    (challanData: Omit<FeeChallan, 'id' | 'challanNumber' | 'payments' | 'paidAmount' | 'status'>): ActionResult => {
+    (
+      challanData: Omit<FeeChallan, 'id' | 'challanNumber' | 'payments' | 'paidAmount' | 'status'>
+    ): ActionResult & { challan?: FeeChallan } => {
       if (isSessionLocked(challanData.sessionId)) {
-        return { ok: false, message: 'Cannot generate challans in a Closed or Archived session.' };
+        return { ok: false, message: 'Cannot generate fees in a Closed or Archived session.' };
       }
+      if (challanData.totalAmount <= 0) {
+        return { ok: false, message: 'Fee amount must be greater than zero.' };
+      }
+      const normalizedType = (challanData.feeType || 'Tuition Fee').trim().toLowerCase();
+      const normalizedMonth = challanData.month.trim().toLowerCase();
       const dup = db.feeChallans.some(
         (c) =>
           c.sessionId === challanData.sessionId &&
           c.studentId === challanData.studentId &&
-          c.month.trim().toLowerCase() === challanData.month.trim().toLowerCase()
+          (c.feeType || 'Tuition Fee').trim().toLowerCase() === normalizedType &&
+          c.month.trim().toLowerCase() === normalizedMonth
       );
       if (dup) {
-        return { ok: false, message: `A challan for ${challanData.month} already exists for this student.` };
+        return {
+          ok: false,
+          message: `A ${challanData.feeType || 'fee'} record for ${challanData.month} already exists for this student in this session.`,
+        };
       }
       const num = 250000 + db.feeChallans.length + Math.floor(Math.random() * 900);
+      const initialStatus = computeChallanStatus(challanData.totalAmount, 0, challanData.dueDate);
       const newChallan: FeeChallan = {
         ...challanData,
-        id: `CH-${Date.now()}`,
+        feeType: challanData.feeType?.trim() || 'Tuition Fee',
+        description: challanData.description?.trim() || '',
+        id: `CH-${Date.now()}-${Math.floor(Math.random() * 100)}`,
         challanNumber: `${db.settings.feeSettings.challanPrefix}-${num}`,
         paidAmount: 0,
-        status: 'Unpaid',
+        status: initialStatus,
         payments: [],
       };
       setDb((prev) => ({
         ...prev,
         feeChallans: [newChallan, ...prev.feeChallans],
-        activityLogs: logActivity('Fees Management', `Generated challan ${newChallan.challanNumber} (${challanData.month}).`, prev),
+        activityLogs: logActivity(
+          'Fees Management',
+          `Generated ${newChallan.feeType} (${newChallan.challanNumber}) for ${challanData.studentId}.`,
+          prev
+        ),
       }));
-      return { ok: true, message: `Fee challan ${newChallan.challanNumber} generated.` };
+      return { ok: true, message: `Fee record ${newChallan.challanNumber} generated.`, challan: newChallan };
     },
     [db.feeChallans, db.settings.feeSettings.challanPrefix, isSessionLocked, logActivity]
   );
 
   const recordFeePayment = useCallback(
-    (challanId: string, payment: Omit<FeePaymentEntry, 'id' | 'receiptNumber'>): ActionResult => {
+    (
+      challanId: string,
+      payment: Omit<FeePaymentEntry, 'id' | 'receiptNumber'> & { receiptNumber?: string }
+    ): ActionResult & { updatedChallan?: FeeChallan; paymentEntry?: FeePaymentEntry } => {
       const target = db.feeChallans.find((c) => c.id === challanId);
-      if (!target) return { ok: false, message: 'Challan not found.' };
+      if (!target) return { ok: false, message: 'Fee record not found.' };
       if (isSessionLocked(target.sessionId)) {
         return { ok: false, message: 'Cannot record payments for a Closed or Archived session.' };
       }
       if (payment.amount <= 0) return { ok: false, message: 'Payment amount must be greater than zero.' };
-      const remaining = target.totalAmount - target.paidAmount;
-      if (payment.amount > remaining) {
-        return { ok: false, message: `Amount exceeds remaining balance (${remaining}).` };
+      const existingPaid = target.payments.reduce((sum, p) => sum + p.amount, 0);
+      const effectivePaid = Math.max(target.paidAmount, existingPaid);
+      const remaining = Math.max(0, target.totalAmount - effectivePaid);
+      if (remaining <= 0) {
+        return { ok: false, message: 'This fee record is already fully paid.' };
       }
+      if (payment.amount > remaining) {
+        return { ok: false, message: `Amount exceeds remaining outstanding balance (${remaining}).` };
+      }
+      const generatedReceipt = `RCPT-${Math.floor(100000 + Math.random() * 900000)}`;
+      const customTxn = payment.transactionNumber?.trim() || payment.receiptNumber?.trim();
       const newEntry: FeePaymentEntry = {
-        ...payment,
-        id: `PAY-${Date.now()}`,
-        receiptNumber: `RCPT-${Math.floor(100000 + Math.random() * 900000)}`,
+        id: `PAY-${Date.now()}-${Math.floor(Math.random() * 100)}`,
+        amount: payment.amount,
+        date: payment.date,
+        method: payment.method,
+        receiptNumber: customTxn || generatedReceipt,
+        transactionNumber: customTxn || undefined,
+        note: payment.note,
       };
-      const newPaid = target.paidAmount + payment.amount;
-      const newStatus = newPaid >= target.totalAmount ? 'Paid' : 'Partial';
+      const nextPayments = [...target.payments, newEntry];
+      const newPaid = nextPayments.reduce((sum, p) => sum + p.amount, 0);
+      const newStatus = computeChallanStatus(target.totalAmount, newPaid, target.dueDate);
+      const updatedChallan: FeeChallan = {
+        ...target,
+        paidAmount: newPaid,
+        status: newStatus,
+        payments: nextPayments,
+      };
       setDb((prev) => ({
         ...prev,
-        feeChallans: prev.feeChallans.map((c) =>
-          c.id === challanId
-            ? { ...c, paidAmount: newPaid, status: newStatus, payments: [...c.payments, newEntry] }
-            : c
+        feeChallans: prev.feeChallans.map((c) => (c.id === challanId ? updatedChallan : c)),
+        activityLogs: logActivity(
+          'Fees Management',
+          `Recorded payment ${newEntry.receiptNumber} (${payment.amount}) for ${target.challanNumber}.`,
+          prev
         ),
-        activityLogs: logActivity('Fees Management', `Recorded payment ${newEntry.receiptNumber} for ${target.challanNumber}.`, prev),
       }));
-      return { ok: true, message: `Payment recorded (Receipt ${newEntry.receiptNumber}).` };
+      return {
+        ok: true,
+        message: `Payment recorded (Receipt ${newEntry.receiptNumber}).`,
+        updatedChallan,
+        paymentEntry: newEntry,
+      };
     },
     [db.feeChallans, isSessionLocked, logActivity]
   );
@@ -1979,8 +2342,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, message: 'Closed session fee challans are read-only.' };
       }
       const nextTotal = Math.max(0, target.tuitionAmount + target.otherCharges - discount + fine);
-      const nextStatus =
-        target.paidAmount >= nextTotal ? 'Paid' : target.paidAmount > 0 ? 'Partial' : target.status;
+      const nextStatus = computeChallanStatus(nextTotal, target.paidAmount, target.dueDate);
       setDb((prev) => ({
         ...prev,
         feeChallans: prev.feeChallans.map((c) =>
@@ -2043,32 +2405,125 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const saveExamMarks = useCallback(
-    (records: Omit<ExamMarkRecord, 'id'>[]): ActionResult => {
-      if (records.length === 0) return { ok: false, message: 'No marks provided.' };
-      if (isSessionLocked(records[0].sessionId)) {
-        return { ok: false, message: 'Cannot enter or modify marks in a Closed or Archived session.' };
+    (_records: Omit<ExamMarkRecord, 'id'>[]): ActionResult => {
+      return {
+        ok: false,
+        message: 'Administrator permissions do not allow adding, editing, or deleting obtained marks.',
+      };
+    },
+    []
+  );
+
+  const saveSubjectFullMarks = useCallback(
+    (payload: {
+      sessionId: string;
+      classId: string;
+      sectionId: string;
+      subjectId: string;
+      fullMarks: number;
+    }): ActionResult => {
+      if (!payload.sessionId || !payload.classId || !payload.sectionId || !payload.subjectId) {
+        return { ok: false, message: 'Academic Session, Class, Section, and Subject are required.' };
       }
+      if (isSessionLocked(payload.sessionId)) {
+        return { ok: false, message: 'Cannot configure full marks in a Closed or Archived session.' };
+      }
+      const parsedFullMarks = Number(payload.fullMarks);
+      if (!Number.isFinite(parsedFullMarks) || parsedFullMarks < 1 || parsedFullMarks > 1000) {
+        return { ok: false, message: 'Full Marks must be a valid number between 1 and 1000.' };
+      }
+
+      const cls = db.classes.find((c) => c.id === payload.classId && c.sessionId === payload.sessionId);
+      const sec = db.sections.find(
+        (s) => s.id === payload.sectionId && s.classId === payload.classId && s.sessionId === payload.sessionId
+      );
+      const sub = db.subjects.find((s) => s.id === payload.subjectId);
+      if (!cls || !sec || !sub) {
+        return { ok: false, message: 'Selected Class, Section, or Subject is invalid for this session.' };
+      }
+
+      const today = new Date().toISOString().slice(0, 10);
       setDb((prev) => {
-        const nextMarks = [...prev.examMarks];
-        records.forEach((rec) => {
-          const idx = nextMarks.findIndex(
-            (m) => m.examId === rec.examId && m.studentId === rec.studentId && m.subjectId === rec.subjectId
-          );
-          if (idx >= 0) {
-            nextMarks[idx] = { ...nextMarks[idx], ...rec };
-          } else {
-            nextMarks.push({ ...rec, id: `MRK-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` });
+        const list = prev.subjectFullMarks || [];
+        const existingIdx = list.findIndex(
+          (item) =>
+            item.sessionId === payload.sessionId &&
+            item.classId === payload.classId &&
+            item.sectionId === payload.sectionId &&
+            item.subjectId === payload.subjectId
+        );
+
+        const nextConfigs = [...list];
+        if (existingIdx >= 0) {
+          nextConfigs[existingIdx] = {
+            ...nextConfigs[existingIdx],
+            fullMarks: parsedFullMarks,
+            updatedAt: today,
+          };
+        } else {
+          nextConfigs.unshift({
+            id: `SFM-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            sessionId: payload.sessionId,
+            classId: payload.classId,
+            sectionId: payload.sectionId,
+            subjectId: payload.subjectId,
+            fullMarks: parsedFullMarks,
+            updatedAt: today,
+          });
+        }
+
+        // Sync existing marks maxMarks and prevent obtainedMarks from exceeding Full Marks
+        const nextMarks = prev.examMarks.map((m) => {
+          if (
+            m.sessionId === payload.sessionId &&
+            m.classId === payload.classId &&
+            m.sectionId === payload.sectionId &&
+            m.subjectId === payload.subjectId
+          ) {
+            return {
+              ...m,
+              maxMarks: parsedFullMarks,
+              obtainedMarks: Math.min(m.obtainedMarks, parsedFullMarks),
+            };
           }
+          return m;
         });
+
         return {
           ...prev,
+          subjectFullMarks: nextConfigs,
           examMarks: nextMarks,
-          activityLogs: logActivity('Exams & Results', `Saved ${records.length} student mark entry/entries.`, prev),
+          activityLogs: logActivity(
+            'Exams & Results',
+            `Configured Full Marks (${parsedFullMarks}) for ${sub.name} in ${cls.name} ${sec.name}.`,
+            prev
+          ),
         };
       });
-      return { ok: true, message: 'Student marks saved successfully.' };
+
+      return {
+        ok: true,
+        message: `Full Marks set to ${parsedFullMarks} for ${sub.name} (${cls.name} · ${sec.name}).`,
+      };
     },
-    [isSessionLocked, logActivity]
+    [db.classes, db.sections, db.subjects, isSessionLocked, logActivity]
+  );
+
+  const deleteSubjectFullMarks = useCallback(
+    (configId: string): ActionResult => {
+      const target = (db.subjectFullMarks || []).find((c) => c.id === configId);
+      if (!target) return { ok: false, message: 'Full marks configuration not found.' };
+      if (isSessionLocked(target.sessionId)) {
+        return { ok: false, message: 'Cannot remove configuration from a Closed or Archived session.' };
+      }
+      setDb((prev) => ({
+        ...prev,
+        subjectFullMarks: (prev.subjectFullMarks || []).filter((c) => c.id !== configId),
+        activityLogs: logActivity('Exams & Results', 'Removed subject full marks override.', prev),
+      }));
+      return { ok: true, message: 'Subject full marks configuration removed.' };
+    },
+    [db.subjectFullMarks, isSessionLocked, logActivity]
   );
 
   // Module 13: Timetable (with strict conflict detection)
@@ -2272,6 +2727,46 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [logActivity]
   );
 
+  const verifyAdminRecoveryEmail = useCallback(
+    (email: string): ActionResult => {
+      const normalized = email.trim().toLowerCase();
+      if (!normalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+        return { ok: false, message: 'Please enter a valid email address.' };
+      }
+      const configuredEmail = (db.settings.adminProfile.email || DEMO_ADMIN_EMAIL).trim().toLowerCase();
+      const matches = normalized === DEMO_ADMIN_EMAIL || normalized === configuredEmail;
+      if (!matches) {
+        return { ok: false, message: 'No administrator account found with this email address.' };
+      }
+      return { ok: true, message: 'Administrator email verified.' };
+    },
+    [db.settings.adminProfile.email]
+  );
+
+  const resetAdminPasswordByEmail = useCallback(
+    async (email: string, newPassword: string, confirmPassword: string): Promise<ActionResult> => {
+      const emailCheck = verifyAdminRecoveryEmail(email);
+      if (!emailCheck.ok) return emailCheck;
+      if (!newPassword || newPassword.length < 6) {
+        return { ok: false, message: 'New password must be at least 6 characters long.' };
+      }
+      if (newPassword !== confirmPassword) {
+        return { ok: false, message: 'New password and confirm password do not match.' };
+      }
+      try {
+        localStorage.setItem(ADMIN_PWD_STORAGE_KEY, newPassword);
+      } catch {
+        return { ok: false, message: 'Unable to save updated password in browser storage.' };
+      }
+      setDb((prev) => ({
+        ...prev,
+        activityLogs: logActivity('Authentication', `Reset administrator password for ${email.trim().toLowerCase()}.`, prev),
+      }));
+      return { ok: true, message: 'Password updated successfully. You can now log in with your new password.' };
+    },
+    [logActivity, verifyAdminRecoveryEmail]
+  );
+
   return (
     <SchoolContext.Provider
       value={{
@@ -2286,6 +2781,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sessionsPageFilter,
         setSessionsPageFilter,
         login,
+        verifyAdminRecoveryEmail,
+        resetAdminPasswordByEmail,
         logout,
         resetDemoData,
         addSession,
@@ -2332,6 +2829,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateExam,
         deleteExam,
         saveExamMarks,
+        saveSubjectFullMarks,
+        deleteSubjectFullMarks,
         addTimetableEntry,
         updateTimetableEntry,
         deleteTimetableEntry,

@@ -41,7 +41,6 @@ export const SubjectsPage: React.FC = () => {
   const [department, setDepartment] = useState('Sciences');
   const [type, setType] = useState<'Core' | 'Elective'>('Core');
   const [defaultMaxMarks, setDefaultMaxMarks] = useState(100);
-  const [defaultPassMarks, setDefaultPassMarks] = useState(40);
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<'Active' | 'Inactive'>('Active');
 
@@ -200,7 +199,6 @@ export const SubjectsPage: React.FC = () => {
     setDepartment('Sciences');
     setType('Core');
     setDefaultMaxMarks(100);
-    setDefaultPassMarks(40);
     setDescription('');
     setStatus('Active');
     setAssignScope('full');
@@ -224,7 +222,6 @@ export const SubjectsPage: React.FC = () => {
     setDepartment(row.sub.department);
     setType(row.sub.type);
     setDefaultMaxMarks(row.sub.defaultMaxMarks);
-    setDefaultPassMarks(row.sub.defaultPassMarks);
     setDescription(row.sub.description);
     setStatus(row.sub.status || 'Active');
     setAssignScope('full');
@@ -270,7 +267,6 @@ export const SubjectsPage: React.FC = () => {
           department: department.trim() || 'General',
           type,
           defaultMaxMarks: Number(defaultMaxMarks) || 100,
-          defaultPassMarks: Number(defaultPassMarks) || 40,
           description: description.trim(),
           status,
         },
@@ -290,7 +286,6 @@ export const SubjectsPage: React.FC = () => {
         department: department.trim() || 'General',
         type,
         defaultMaxMarks: Number(defaultMaxMarks) || 100,
-        defaultPassMarks: Number(defaultPassMarks) || 40,
         status,
         sessionId: formSessionId,
         classId: formClassId,
@@ -400,7 +395,7 @@ export const SubjectsPage: React.FC = () => {
                       <span className="font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300">{row.sub.code}</span>
                       <p className="font-bold text-slate-900 dark:text-slate-100">{row.sub.name}</p>
                       <p className="text-[11px] text-slate-500">
-                        {row.sub.department} · {row.sub.type} · Max {row.sub.defaultMaxMarks} / Pass {row.sub.defaultPassMarks}
+                        {row.sub.department} · {row.sub.type} · Full Marks {row.sub.defaultMaxMarks}
                       </p>
                     </div>
                     <StatusLabel status={row.sub.status || 'Active'} />
@@ -613,25 +608,14 @@ export const SubjectsPage: React.FC = () => {
                 </select>
               </div>
             </div>
-            <div>
-              <label htmlFor="sub-max-marks" className="mb-1 block font-semibold">Default Max Marks</label>
+            <div className="sm:col-span-2">
+              <label htmlFor="sub-max-marks" className="mb-1 block font-semibold">Full Marks / Maximum Marks</label>
               <input
                 id="sub-max-marks"
                 type="number"
-                min={10}
+                min={1}
                 value={defaultMaxMarks}
                 onChange={(e) => setDefaultMaxMarks(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono tabular-nums dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label htmlFor="sub-pass-marks" className="mb-1 block font-semibold">Default Pass Marks</label>
-              <input
-                id="sub-pass-marks"
-                type="number"
-                min={5}
-                value={defaultPassMarks}
-                onChange={(e) => setDefaultPassMarks(Number(e.target.value))}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono tabular-nums dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
@@ -828,8 +812,7 @@ export const SubjectsPage: React.FC = () => {
               <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2 dark:border-slate-800">
                 <div><span className="text-slate-500">Department:</span> <strong>{detailRow.sub.department}</strong></div>
                 <div><span className="text-slate-500">Type:</span> <strong>{detailRow.sub.type}</strong></div>
-                <div><span className="text-slate-500">Max Marks:</span> <strong className="font-mono tabular-nums">{detailRow.sub.defaultMaxMarks}</strong></div>
-                <div><span className="text-slate-500">Pass Marks:</span> <strong className="font-mono tabular-nums">{detailRow.sub.defaultPassMarks}</strong></div>
+                <div><span className="text-slate-500">Full Marks:</span> <strong className="font-mono tabular-nums">{detailRow.sub.defaultMaxMarks}</strong></div>
                 <div>
                   <span className="text-slate-500">Status:</span>{' '}
                   <StatusLabel status={detailRow.sub.status || 'Active'} />

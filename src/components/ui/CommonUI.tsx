@@ -38,10 +38,10 @@ export const StatusLabel: React.FC<{
   if (['active', 'paid', 'present', 'published', 'promoted', 'pass', 'passed'].includes(s)) {
     color = 'text-emerald-700 dark:text-emerald-400';
     Icon = CheckCircle2;
-  } else if (['left', 'left school', 'unpaid', 'absent', 'fail', 'failed', 'closed'].includes(s)) {
+  } else if (['left', 'left school', 'unpaid', 'overdue', 'absent', 'fail', 'failed', 'closed'].includes(s)) {
     color = 'text-red-700 dark:text-red-400';
     Icon = XCircle;
-  } else if (['on leave', 'leave', 'late', 'partial', 'pending', 'transferred', 'retained', 'upcoming', 'scheduled', 'ongoing'].includes(s)) {
+  } else if (['on leave', 'leave', 'late', 'partial', 'partially paid', 'pending', 'transferred', 'retained', 'upcoming', 'scheduled', 'ongoing'].includes(s)) {
     color = 'text-amber-700 dark:text-amber-400';
     Icon = AlertTriangle;
   } else if (['archived', 'unpublished', 'inactive'].includes(s)) {
@@ -149,8 +149,9 @@ export const PrintPreviewModal: React.FC<{
   onClose: () => void;
   title: string;
   subtitle?: string;
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ open, onClose, title, subtitle, children }) => {
+}> = ({ open, onClose, title, subtitle, headerActions, children }) => {
   if (!open) return null;
 
   return (
@@ -161,7 +162,8 @@ export const PrintPreviewModal: React.FC<{
             <h2 className="truncate text-sm font-bold text-slate-900 sm:text-base dark:text-slate-100">{title}</h2>
             {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {headerActions}
             <button
               type="button"
               onClick={() => window.print()}

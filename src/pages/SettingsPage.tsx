@@ -181,20 +181,6 @@ export const SettingsPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block font-semibold">Default Pass %</label>
-              <input
-                type="number"
-                value={form.academicSettings.defaultPassPercentage}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    academicSettings: { ...form.academicSettings, defaultPassPercentage: Number(e.target.value) },
-                  })
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <div>
               <label className="mb-1 block font-semibold">Working Days / Mo</label>
               <input
                 type="number"
@@ -278,70 +264,33 @@ export const SettingsPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Group 3: Exam Grading Scale */}
+        {/* Group 3: Examination Grading Rules (Read-Only) */}
         <section className="grid grid-cols-1 gap-5 p-5 lg:grid-cols-12 lg:p-6">
           <div className="lg:col-span-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Examination Grading Scale (%)</h3>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Examination Grading Rules (%)</h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Minimum percentage boundaries applied when generating term result cards and GPA summaries.
+              Standard institutional grading scale applied automatically to term result cards. Passing marks cannot be modified from the Admin Panel.
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5 lg:col-span-8">
-            <div>
-              <label className="mb-1 block font-semibold">Grade A+</label>
-              <input
-                type="number"
-                value={form.examSettings.gradeAPlusMin}
-                onChange={(e) =>
-                  setForm({ ...form, examSettings: { ...form.examSettings, gradeAPlusMin: Number(e.target.value) } })
-                }
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-semibold">Grade A</label>
-              <input
-                type="number"
-                value={form.examSettings.gradeAMin}
-                onChange={(e) =>
-                  setForm({ ...form, examSettings: { ...form.examSettings, gradeAMin: Number(e.target.value) } })
-                }
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-semibold">Grade B</label>
-              <input
-                type="number"
-                value={form.examSettings.gradeBMin}
-                onChange={(e) =>
-                  setForm({ ...form, examSettings: { ...form.examSettings, gradeBMin: Number(e.target.value) } })
-                }
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-semibold">Grade C</label>
-              <input
-                type="number"
-                value={form.examSettings.gradeCMin}
-                onChange={(e) =>
-                  setForm({ ...form, examSettings: { ...form.examSettings, gradeCMin: Number(e.target.value) } })
-                }
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <div className="col-span-2 sm:col-span-1">
-              <label className="mb-1 block font-semibold">Grade D (Pass)</label>
-              <input
-                type="number"
-                value={form.examSettings.gradeDMin}
-                onChange={(e) =>
-                  setForm({ ...form, examSettings: { ...form.examSettings, gradeDMin: Number(e.target.value) } })
-                }
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:col-span-8 lg:grid-cols-6">
+            {[
+              { label: 'Grade A+', val: `${form.examSettings.gradeAPlusMin}%+` },
+              { label: 'Grade A', val: `${form.examSettings.gradeAMin}%+` },
+              { label: 'Grade B', val: `${form.examSettings.gradeBMin}%+` },
+              { label: 'Grade C', val: `${form.examSettings.gradeCMin}%+` },
+              { label: 'Grade D', val: `${form.examSettings.gradeDMin}%+` },
+              { label: 'Grade F', val: `< ${form.examSettings.gradeDMin}%` },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/60"
+              >
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{item.label}</p>
+                <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  {item.val}
+                </p>
+              </div>
+            ))}
           </div>
         </section>
 

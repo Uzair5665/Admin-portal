@@ -174,13 +174,34 @@ export const ReportsPage: React.FC = () => {
           enrolls.forEach((enr) => {
             const marks = db.examMarks.filter((m) => m.examId === ex.id && m.studentId === enr.studentId);
             if (marks.length === 0) return;
-            const totMax = marks.reduce((s, m) => s + m.maxMarks, 0);
-            const totObt = marks.reduce((s, m) => s + m.obtainedMarks, 0);
-            const pct = totMax > 0 ? Math.round((totObt / totMax) * 100) : 0;
+            let totMax = 0;
+            let totObt = 0;
+            let hasFailedSub = false;
+            marks.forEach((m) => {
+              const cfg = (db.subjectFullMarks || []).find(
+                (f) =>
+                  f.sessionId === m.sessionId &&
+                  f.classId === m.classId &&
+                  f.sectionId === m.sectionId &&
+                  f.subjectId === m.subjectId
+              );
+              const exCfg = ex.subjects.find((s) => s.subjectId === m.subjectId);
+              const effMax = cfg?.fullMarks || exCfg?.maxMarks || m.maxMarks || 100;
+              const effObt = Math.min(Math.max(0, m.obtainedMarks), effMax);
+              totMax += effMax;
+              totObt += effObt;
+              const subPct = effMax > 0 ? Math.round((effObt / effMax) * 1000) / 10 : 0;
+              if (!calculateGrade(subPct, db.settings.examSettings).passed) {
+                hasFailedSub = true;
+              }
+            });
+            const pct = totMax > 0 ? Math.round((totObt / totMax) * 1000) / 10 : 0;
             const { grade, passed } = calculateGrade(pct, db.settings.examSettings);
+            const finalGrade = hasFailedSub ? 'F' : grade;
+            const finalPassed = passed && !hasFailedSub;
             const stu = db.students.find((s) => s.id === enr.studentId);
             const cls = db.classes.find((c) => c.id === enr.classId);
-            rows.push([ex.name, enr.studentId, stu?.fullName || '', cls?.name || '', `${totObt}/${totMax}`, `${pct}%`, grade, passed ? 'Pass' : 'Fail']);
+            rows.push([ex.name, enr.studentId, stu?.fullName || '', cls?.name || '', `${totObt}/${totMax}`, `${pct}%`, finalGrade, finalPassed ? 'Pass' : 'Fail']);
           });
         });
         return { headers: ['Exam', 'Student ID', 'Student Name', 'Class', 'Marks', '%', 'Grade', 'Result'], rows: rows.filter(filterBySearch) };

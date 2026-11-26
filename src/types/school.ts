@@ -85,6 +85,7 @@ export interface Parent {
 }
 
 export type TeacherStatus = 'Active' | 'On Leave' | 'Left';
+export type TeacherType = 'Class Incharge' | 'Subject Teacher' | 'Both';
 
 export interface Teacher {
   id: string; // Unique ID, e.g., "MSS-TCH-3001"
@@ -93,6 +94,8 @@ export interface Teacher {
   dateOfBirth: string;
   phone: string;
   email: string;
+  hasPassword?: boolean;
+  teacherType?: TeacherType;
   address: string;
   qualification: string;
   specialization: string;
@@ -102,6 +105,13 @@ export interface Teacher {
   status: TeacherStatus;
   leavingDate?: string;
   leavingReason?: string;
+}
+
+export interface TeacherCredential {
+  teacherId: string;
+  email: string;
+  password: string;
+  updatedAt: string;
 }
 
 export interface TeacherAssignment {
@@ -164,7 +174,7 @@ export interface Subject {
   department: string;
   type: 'Core' | 'Elective';
   defaultMaxMarks: number;
-  defaultPassMarks: number;
+  defaultPassMarks?: number;
   description: string;
   status?: 'Active' | 'Inactive';
 }
@@ -208,12 +218,13 @@ export interface FeePaymentEntry {
   id: string;
   amount: number;
   date: string;
-  method: 'Cash' | 'Bank Transfer' | 'Online' | 'Cheque';
+  method: 'Cash' | 'Bank Transfer' | 'Online' | 'Cheque' | 'Card';
   receiptNumber: string;
+  transactionNumber?: string;
   note?: string;
 }
 
-export type FeeStatus = 'Paid' | 'Partial' | 'Pending' | 'Unpaid';
+export type FeeStatus = 'Paid' | 'Partial' | 'Partially Paid' | 'Pending' | 'Unpaid' | 'Overdue';
 
 export interface FeeChallan {
   id: string;
@@ -222,6 +233,8 @@ export interface FeeChallan {
   studentId: string;
   classId: string;
   sectionId: string;
+  feeType?: string;
+  description?: string;
   month: string; // e.g., "November 2025"
   issueDate: string;
   dueDate: string;
@@ -238,8 +251,18 @@ export interface FeeChallan {
 export interface ExamSubjectConfig {
   subjectId: string;
   maxMarks: number;
-  passMarks: number;
+  passMarks?: number;
   examDate: string;
+}
+
+export interface SubjectFullMarksConfig {
+  id: string;
+  sessionId: string;
+  classId: string;
+  sectionId: string;
+  subjectId: string;
+  fullMarks: number;
+  updatedAt: string;
 }
 
 export interface Exam {
