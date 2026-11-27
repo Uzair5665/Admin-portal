@@ -10,6 +10,7 @@ import {
   Notice,
   Parent,
   ParentRelation,
+  ParentStatus,
   PromotionRecord,
   SchoolClass,
   SchoolSettings,
@@ -112,11 +113,12 @@ interface SchoolContextValue {
     enrollmentUpdate?: { enrollmentId: string; classId: string; sectionId: string; rollNumber: string },
     newSessionEnrollment?: { sessionId: string; classId: string; sectionId: string; rollNumber: string }
   ) => ActionResult;
+  markStudentLeft: (studentId: string) => ActionResult;
 
   // Parents (Module 3)
   generateNextParentId: () => string;
   addParent: (
-    parent: Omit<Parent, 'id' | 'createdAt' | 'hasPassword'>,
+    parent: Omit<Parent, 'id' | 'createdAt' | 'hasPassword' | 'status'> & { status?: ParentStatus },
     linkedStudentIds?: string[],
     credentials?: { password: string; confirmPassword: string }
   ) => ActionResult & { parentId?: string };
@@ -125,6 +127,7 @@ interface SchoolContextValue {
     linkedStudentIds?: string[],
     credentials?: { password?: string; confirmPassword?: string }
   ) => ActionResult;
+  updateParentStatus: (parentId: string, status: ParentStatus) => ActionResult;
   deleteParent: (parentId: string) => ActionResult;
   linkStudentToParent: (studentId: string, parentId: string, relation: ParentRelation) => ActionResult;
   linkStudentsToParent: (studentIds: string[], parentId: string, relation: ParentRelation) => ActionResult;
@@ -303,6 +306,7 @@ function loadInitialDb(): SchoolDatabase {
               email: p.email || '',
               occupation: p.occupation || '',
               address: p.address || '',
+              status: p.status === 'Inactive' ? ('Inactive' as ParentStatus) : ('Active' as ParentStatus),
               hasPassword: Boolean(p.hasPassword),
               createdAt: p.createdAt || new Date().toISOString().slice(0, 10),
             };
@@ -895,6 +899,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [db.enrollments, isSessionLocked, logActivity]
   );
 
+  const markStudentLeft = useCallback(
+    (studentId: string): ActionResult => {
+      const target = db.students.find((s) => s.id === studentId);
+      if (!target) {
+        return { ok: false, message: 'Student record not found.' };
+      }
+      if (target.status === 'Left') {
+        return { ok: false, message: `${target.fullName} (${target.id}) is already marked as Left.` };
+      }
+      setDb((prev) => ({
+        ...prev,
+        students: prev.students.map((s) => (s.id === studentId ? { ...s, status: 'Left' } : s)),
+        activityLogs: logActivity('Students', `Marked student ${target.fullName} (${target.id}) as Left.`, prev),
+      }));
+      return { ok: true, message: `${target.fullName} (${target.id}) has been marked as Left.` };
+    },
+    [db.students, logActivity]
+  );
+
   // Module 3: Parents
   const generateNextParentId = useCallback(() => {
     const nums = db.parents
@@ -909,7 +932,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addParent = useCallback(
     (
-      parentData: Omit<Parent, 'id' | 'createdAt' | 'hasPassword'>,
+      parentData: Omit<Parent, 'id' | 'createdAt' | 'hasPassword' | 'status'> & { status?: ParentStatus },
       linkedStudentIds: string[] = [],
       credentials?: { password: string; confirmPassword: string }
     ): ActionResult & { parentId?: string } => {
@@ -951,6 +974,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...parentData,
         email: normalizedEmail,
         id,
+        status: parentData.status || 'Active',
         hasPassword: Boolean(credentials?.password),
         createdAt: new Date().toISOString().slice(0, 10),
       };
@@ -1016,7 +1040,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (desiredSet.has(s.id)) {
               return { ...s, parentId: updatedParent.id, relationToParent: updatedParent.relation };
             }
-            if (s.parentId === updatedParent.id && !desiredSet.has(s.id)) {
+            if (s.parentId === updatedParent.id && !desiredSet.has(s.id) && s.status !== 'Left') {
               return { ...s, parentId: '' };
             }
             return s;
@@ -1030,6 +1054,36 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       });
       return { ok: true, message: `Parent ${updatedParent.fullName} updated.` };
+    },
+    [db.parents, logActivity]
+  );
+
+  const updateParentStatus = useCallback(
+    (parentId: string, status: ParentStatus): ActionResult => {
+      const target = db.parents.find((p) => p.id === parentId);
+      if (!target) {
+        return { ok: false, message: 'Parent record not found.' };
+      }
+      const currentStatus: ParentStatus = target.status || 'Active';
+      if (currentStatus === status) {
+        return { ok: false, message: `${target.fullName} (${target.id}) is already ${status}.` };
+      }
+      setDb((prev) => ({
+        ...prev,
+        parents: prev.parents.map((p) => (p.id === parentId ? { ...p, status } : p)),
+        activityLogs: logActivity(
+          'Parents',
+          `${status === 'Inactive' ? 'Deactivated' : 'Reactivated'} parent account ${target.fullName} (${target.id}).`,
+          prev
+        ),
+      }));
+      return {
+        ok: true,
+        message:
+          status === 'Inactive'
+            ? `Parent account ${target.fullName} (${target.id}) has been deactivated.`
+            : `Parent account ${target.fullName} (${target.id}) has been reactivated.`,
+      };
     },
     [db.parents, logActivity]
   );
@@ -1060,6 +1114,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const stu = db.students.find((s) => s.id === studentId);
       const par = db.parents.find((p) => p.id === parentId);
       if (!stu || !par) return { ok: false, message: 'Student or parent record not found.' };
+      if ((par.status || 'Active') === 'Inactive') {
+        return { ok: false, message: 'Cannot link students to an inactive parent account. Reactivate the parent first.' };
+      }
+      if (stu.status === 'Left') {
+        return { ok: false, message: 'Students marked as Left cannot be linked in new assignments.' };
+      }
       if (stu.parentId === parentId) {
         return { ok: false, message: `${stu.fullName} is already linked to ${par.fullName}.` };
       }
@@ -1079,16 +1139,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (studentIds: string[], parentId: string, relation: ParentRelation): ActionResult => {
       const par = db.parents.find((p) => p.id === parentId);
       if (!par) return { ok: false, message: 'Parent record not found.' };
+      if ((par.status || 'Active') === 'Inactive') {
+        return { ok: false, message: 'Cannot link students to an inactive parent account. Reactivate the parent first.' };
+      }
       const uniqueIds = Array.from(new Set(studentIds.filter(Boolean)));
       if (uniqueIds.length === 0) {
         return { ok: false, message: 'Please select at least one student to link.' };
       }
       const newLinkIds = uniqueIds.filter((id) => {
         const stu = db.students.find((s) => s.id === id);
-        return stu && stu.parentId !== parentId;
+        return stu && stu.status !== 'Left' && stu.parentId !== parentId;
       });
       if (newLinkIds.length === 0) {
-        return { ok: false, message: `Selected student(s) are already linked to ${par.fullName}.` };
+        return { ok: false, message: `No eligible active students selected for linking to ${par.fullName}.` };
       }
       const linkSet = new Set(newLinkIds);
       setDb((prev) => ({
@@ -1641,6 +1704,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ): ActionResult => {
       if (isSessionLocked(sessionId)) {
         return { ok: false, message: 'Cannot transfer sections in a Closed or Archived session.' };
+      }
+      const stuRecord = db.students.find((s) => s.id === studentId);
+      if (stuRecord?.status === 'Left') {
+        return { ok: false, message: 'Cannot transfer a student marked as Left.' };
       }
       const enrollment = db.enrollments.find((e) => e.studentId === studentId && e.sessionId === sessionId);
       if (!enrollment) return { ok: false, message: 'Student enrollment not found for this session.' };
@@ -2231,6 +2298,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (isSessionLocked(challanData.sessionId)) {
         return { ok: false, message: 'Cannot generate fees in a Closed or Archived session.' };
       }
+      const targetStudent = db.students.find((s) => s.id === challanData.studentId);
+      if (targetStudent?.status === 'Left') {
+        return { ok: false, message: 'Cannot generate a new fee record for a student marked as Left.' };
+      }
       if (challanData.totalAmount <= 0) {
         return { ok: false, message: 'Fee amount must be greater than zero.' };
       }
@@ -2794,9 +2865,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         generateNextStudentId,
         addStudent,
         updateStudent,
+        markStudentLeft,
         generateNextParentId,
         addParent,
         updateParent,
+        updateParentStatus,
         deleteParent,
         linkStudentToParent,
         linkStudentsToParent,

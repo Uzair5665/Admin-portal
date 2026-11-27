@@ -143,7 +143,10 @@ export const ReportsPage: React.FC = () => {
       case 'Class-wise Reports': {
         const rows = sessionClasses
           .map((c) => {
-            const stuCount = db.enrollments.filter((e) => e.sessionId === sessionFilter && e.classId === c.id).length;
+            const stuCount = db.enrollments.filter((e) => {
+              if (e.sessionId !== sessionFilter || e.classId !== c.id) return false;
+              return db.students.find((st) => st.id === e.studentId)?.status !== 'Left';
+            }).length;
             const secCount = db.sections.filter((s) => s.sessionId === sessionFilter && s.classId === c.id).length;
             return [c.name, String(secCount), String(stuCount), String(c.subjectIds.length), formatCurrency(c.monthlyFee, currency)];
           })
@@ -157,7 +160,10 @@ export const ReportsPage: React.FC = () => {
           .map((s) => {
             const cls = db.classes.find((c) => c.id === s.classId);
             const teacher = db.teachers.find((t) => t.id === s.classTeacherId);
-            const count = db.enrollments.filter((e) => e.sessionId === sessionFilter && e.sectionId === s.id).length;
+            const count = db.enrollments.filter((e) => {
+              if (e.sessionId !== sessionFilter || e.sectionId !== s.id) return false;
+              return db.students.find((st) => st.id === e.studentId)?.status !== 'Left';
+            }).length;
             return [cls?.name || '', s.name, s.roomNumber, teacher?.fullName || 'Unassigned', `${count} / ${s.capacity}`];
           })
           .filter(filterBySearch);
@@ -225,7 +231,10 @@ export const ReportsPage: React.FC = () => {
       case 'Academic Session Reports': {
         const rows = db.sessions
           .map((s) => {
-            const stu = db.enrollments.filter((e) => e.sessionId === s.id).length;
+            const stu = db.enrollments.filter((e) => {
+              if (e.sessionId !== s.id) return false;
+              return db.students.find((st) => st.id === e.studentId)?.status !== 'Left';
+            }).length;
             const cls = db.classes.filter((c) => c.sessionId === s.id).length;
             const fee = db.feeChallans.filter((f) => f.sessionId === s.id).reduce((sum, f) => sum + f.paidAmount, 0);
             return [s.name, s.startDate, s.endDate, s.status, String(cls), String(stu), formatCurrency(fee, currency)];

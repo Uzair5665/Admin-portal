@@ -112,7 +112,10 @@ export const SessionsPage: React.FC = () => {
   };
 
   const getSessionMetrics = (sessionId: string) => ({
-    students: db.enrollments.filter((e) => e.sessionId === sessionId).length,
+    students: db.enrollments.filter((e) => {
+      if (e.sessionId !== sessionId) return false;
+      return db.students.find((st) => st.id === e.studentId)?.status !== 'Left';
+    }).length,
     classes: db.classes.filter((c) => c.sessionId === sessionId).length,
     sections: db.sections.filter((s) => s.sessionId === sessionId).length,
     assignments: db.teacherAssignments.filter((a) => a.sessionId === sessionId).length,

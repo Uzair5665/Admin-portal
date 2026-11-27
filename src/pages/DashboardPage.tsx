@@ -7,7 +7,11 @@ export const DashboardPage: React.FC = () => {
   const { db, selectedSession, selectedSessionId } = useSchool();
 
   const stats = useMemo(() => {
-    const sessionEnrollments = db.enrollments.filter((e) => e.sessionId === selectedSessionId);
+    const sessionEnrollments = db.enrollments.filter((e) => {
+      if (e.sessionId !== selectedSessionId) return false;
+      const stu = db.students.find((s) => s.id === e.studentId);
+      return stu?.status !== 'Left';
+    });
     const sessionClasses = db.classes.filter((c) => c.sessionId === selectedSessionId);
     const sessionChallans = db.feeChallans.filter((c) => c.sessionId === selectedSessionId);
     const sessionStuAtt = db.studentAttendance.filter((a) => a.sessionId === selectedSessionId);
@@ -45,7 +49,7 @@ export const DashboardPage: React.FC = () => {
     return {
       totalStudents: sessionEnrollments.length,
       totalTeachers: db.teachers.length,
-      totalParents: db.parents.length,
+      totalParents: db.parents.filter((p) => (p.status || 'Active') === 'Active').length,
       totalClasses: sessionClasses.length,
       todayAttRate,
       stuAttRate,

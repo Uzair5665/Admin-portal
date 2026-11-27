@@ -70,9 +70,12 @@ export const PromotionPage: React.FC = () => {
   );
 
   const eligibleRows = useMemo(() => {
-    const sourceEnrollments = db.enrollments.filter(
-      (e) => e.sessionId === fromSessionId && (sourceClassFilter === 'all' || e.classId === sourceClassFilter)
-    );
+    const sourceEnrollments = db.enrollments.filter((e) => {
+      if (e.sessionId !== fromSessionId) return false;
+      if (sourceClassFilter !== 'all' && e.classId !== sourceClassFilter) return false;
+      const stu = db.students.find((s) => s.id === e.studentId);
+      return stu?.status !== 'Left';
+    });
 
     return sourceEnrollments.map((enr) => {
       const stu = db.students.find((s) => s.id === enr.studentId);

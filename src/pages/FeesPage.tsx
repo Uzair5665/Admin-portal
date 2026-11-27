@@ -125,8 +125,13 @@ export const FeesPage: React.FC = () => {
   }, [db.sections, sessionFilter, classFilter]);
 
   const chSessionEnrollments = useMemo(
-    () => db.enrollments.filter((e) => e.sessionId === chSessionId),
-    [db.enrollments, chSessionId]
+    () =>
+      db.enrollments.filter((e) => {
+        if (e.sessionId !== chSessionId) return false;
+        const stu = db.students.find((s) => s.id === e.studentId);
+        return stu?.status !== 'Left';
+      }),
+    [db.enrollments, db.students, chSessionId]
   );
 
   const selectedChallanEnrollment = useMemo(
@@ -1093,7 +1098,11 @@ export const FeesPage: React.FC = () => {
                 onChange={(e) => {
                   const nextSesId = e.target.value;
                   setChSessionId(nextSesId);
-                  const nextEnrs = db.enrollments.filter((en) => en.sessionId === nextSesId);
+                  const nextEnrs = db.enrollments.filter((en) => {
+                    if (en.sessionId !== nextSesId) return false;
+                    const stu = db.students.find((s) => s.id === en.studentId);
+                    return stu?.status !== 'Left';
+                  });
                   const first = nextEnrs[0];
                   setChStudentId(first?.studentId || '');
                   if (first) {

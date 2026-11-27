@@ -1,8 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, Edit3, Eye, EyeOff, Link2, Plus, Search, Trash2, Unlink, Users, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Edit3,
+  Eye,
+  EyeOff,
+  Link2,
+  Plus,
+  RotateCcw,
+  Search,
+  Unlink,
+  Users,
+  UserX,
+  X,
+} from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { useToast } from '../context/ToastContext';
-import { Parent, ParentRelation } from '../types/school';
+import { Parent, ParentRelation, ParentStatus } from '../types/school';
 import { formatDateShort } from '../utils/exportPrint';
 import { ConfirmDialog, EmptyState, Modal, Pagination, StatusLabel } from '../components/ui/CommonUI';
 
@@ -13,7 +29,7 @@ export const ParentsPage: React.FC = () => {
     generateNextParentId,
     addParent,
     updateParent,
-    deleteParent,
+    updateParentStatus,
     linkStudentsToParent,
     unlinkStudentFromParent,
   } = useSchool();
@@ -21,14 +37,32 @@ export const ParentsPage: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'multi' | 'single'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | ParentStatus>('all');
   const [page, setPage] = useState(1);
   const pageSize = 8;
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingParent, setEditingParent] = useState<Parent | null>(null);
   const [viewingParent, setViewingParent] = useState<Parent | null>(null);
-  const [deletingParent, setDeletingParent] = useState<Parent | null>(null);
+  const [statusActionTarget, setStatusActionTarget] = useState<{ parent: Parent; nextStatus: ParentStatus } | null>(null);
   const [linkModalParent, setLinkModalParent] = useState<Parent | null>(null);
+
+  const renderParentStatusBadge = (status: ParentStatus = 'Active') => {
+    if (status === 'Inactive') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+          <Clock className="h-3.5 w-3.5 shrink-0" />
+          <span>Inactive</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+        <span>Active</span>
+      </span>
+    );
+  };
 
   // Parent Form State
   const [fullName, setFullName] = useState('');
@@ -57,20 +91,22 @@ export const ParentsPage: React.FC = () => {
 
   // Catalog of all students with Class & Section metadata (prioritizing selectedSessionId, falling back to latest enrollment)
   const studentOptions = useMemo(() => {
-    return db.students.map((stu) => {
-      const enr =
-        db.enrollments.find((e) => e.studentId === stu.id && e.sessionId === selectedSessionId) ||
-        db.enrollments.find((e) => e.studentId === stu.id);
-      const cls = enr ? db.classes.find((c) => c.id === enr.classId) : undefined;
-      const sec = enr ? db.sections.find((s) => s.id === enr.sectionId) : undefined;
-      const currentParent = stu.parentId ? db.parents.find((p) => p.id === stu.parentId) : undefined;
-      return {
-        student: stu,
-        className: cls?.name || 'Unassigned',
-        sectionName: sec?.name || '—',
-        currentParent,
-      };
-    });
+    return db.students
+      .filter((stu) => stu.status !== 'Left')
+      .map((stu) => {
+        const enr =
+          db.enrollments.find((e) => e.studentId === stu.id && e.sessionId === selectedSessionId) ||
+          db.enrollments.find((e) => e.studentId === stu.id);
+        const cls = enr ? db.classes.find((c) => c.id === enr.classId) : undefined;
+        const sec = enr ? db.sections.find((s) => s.id === enr.sectionId) : undefined;
+        const currentParent = stu.parentId ? db.parents.find((p) => p.id === stu.parentId) : undefined;
+        return {
+          student: stu,
+          className: cls?.name || 'Unassigned',
+          sectionName: sec?.name || '—',
+          currentParent,
+        };
+      });
   }, [db.students, db.enrollments, db.classes, db.sections, db.parents, selectedSessionId]);
 
   const filteredPickerStudents = useMemo(() => {
@@ -110,6 +146,8 @@ export const ParentsPage: React.FC = () => {
         return { parent, children };
       })
       .filter(({ parent, children }) => {
+        const parentStatus: ParentStatus = parent.status || 'Active';
+        if (statusFilter !== 'all' && parentStatus !== statusFilter) return false;
         if (filterType === 'multi' && children.length < 2) return false;
         if (filterType === 'single' && children.length !== 1) return false;
         if (search.trim()) {
@@ -125,7 +163,7 @@ export const ParentsPage: React.FC = () => {
         }
         return true;
       });
-  }, [db.parents, db.students, filterType, search]);
+  }, [db.parents, db.students, statusFilter, filterType, search]);
 
   const totalPages = Math.max(1, Math.ceil(parentRows.length / pageSize));
   const paginatedRows = parentRows.slice((page - 1) * pageSize, page * pageSize);
@@ -164,7 +202,7 @@ export const ParentsPage: React.FC = () => {
     setShowConfirmPassword(false);
     setOccupation(p.occupation);
     setAddress(p.address);
-    setSelectedStudentIds(db.students.filter((s) => s.parentId === p.id).map((s) => s.id));
+    setSelectedStudentIds(db.students.filter((s) => s.parentId === p.id && s.status !== 'Left').map((s) => s.id));
     setStudentPickerSearch('');
     setStudentDropdownOpen(false);
     setFormOpen(true);
@@ -316,28 +354,43 @@ export const ParentsPage: React.FC = () => {
               className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-blue-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
-            {([
-              { id: 'all', label: 'All Parents' },
-              { id: 'multi', label: 'Multi-Child Families' },
-              { id: 'single', label: 'Single Child' },
-            ] as const).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setFilterType(tab.id);
-                  setPage(1);
-                }}
-                className={`min-h-[34px] flex-1 sm:flex-none rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  filterType === tab.id
-                    ? 'bg-white text-blue-900 shadow-xs dark:bg-slate-700 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as 'all' | ParentStatus);
+                setPage(1);
+              }}
+              aria-label="Filter parents by status"
+              className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              <option value="all">All Parents</option>
+              <option value="Active">Active Parents</option>
+              <option value="Inactive">Inactive Parents</option>
+            </select>
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+              {([
+                { id: 'all', label: 'All Parents' },
+                { id: 'multi', label: 'Multi-Child Families' },
+                { id: 'single', label: 'Single Child' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setFilterType(tab.id);
+                    setPage(1);
+                  }}
+                  className={`min-h-[34px] flex-1 sm:flex-none rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    filterType === tab.id
+                      ? 'bg-white text-blue-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         {parentRows.length === 0 ? (
@@ -352,7 +405,10 @@ export const ParentsPage: React.FC = () => {
           <>
             {/* Mobile Parent Cards */}
             <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
-              {paginatedRows.map(({ parent, children }) => (
+              {paginatedRows.map(({ parent, children }) => {
+                const parentStatus: ParentStatus = parent.status || 'Active';
+                const isInactive = parentStatus === 'Inactive';
+                return (
                 <div key={parent.id} className="space-y-3 p-4 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -362,9 +418,12 @@ export const ParentsPage: React.FC = () => {
                         Relationship: {parent.relation}
                       </p>
                     </div>
-                    <span className="shrink-0 text-[11px] font-semibold tabular-nums text-blue-900 dark:text-blue-300">
-                      {children.length} {children.length === 1 ? 'Child' : 'Children'}
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {renderParentStatusBadge(parentStatus)}
+                      <span className="text-[11px] font-semibold tabular-nums text-blue-900 dark:text-blue-300">
+                        {children.length} {children.length === 1 ? 'Child' : 'Children'}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-[11px] dark:bg-slate-800/50">
@@ -390,21 +449,34 @@ export const ParentsPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      disabled={isInactive}
                       onClick={() => openLinkStudentModal(parent)}
-                      className="flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400"
+                      title={isInactive ? 'Reactivate parent account to link students' : 'Link student to parent'}
+                      className="flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:text-emerald-400"
                     >
                       <Link2 className="h-3.5 w-3.5" /> Link Student
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeletingParent(parent)}
-                      className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </button>
+                    {isInactive ? (
+                      <button
+                        type="button"
+                        onClick={() => setStatusActionTarget({ parent, nextStatus: 'Active' })}
+                        className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Reactivate
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setStatusActionTarget({ parent, nextStatus: 'Inactive' })}
+                        className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50"
+                      >
+                        <UserX className="h-3.5 w-3.5" /> Deactivate
+                      </button>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop / Tablet Table */}
@@ -416,11 +488,15 @@ export const ParentsPage: React.FC = () => {
                     <th className="px-4 py-3 font-semibold">Parent Name</th>
                     <th className="px-4 py-3 font-semibold">Contact &amp; Email</th>
                     <th className="px-4 py-3 font-semibold">Linked Children</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {paginatedRows.map(({ parent, children }) => (
+                  {paginatedRows.map(({ parent, children }) => {
+                    const parentStatus: ParentStatus = parent.status || 'Active';
+                    const isInactive = parentStatus === 'Inactive';
+                    return (
                     <tr key={parent.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3 font-mono font-semibold text-blue-800 tabular-nums dark:text-blue-300">
                         {parent.id}
@@ -443,6 +519,9 @@ export const ParentsPage: React.FC = () => {
                           {children.map((c) => c.fullName).join(', ') || 'No children linked yet'}
                         </p>
                       </td>
+                      <td className="px-4 py-3">
+                        {renderParentStatusBadge(parentStatus)}
+                      </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <button
@@ -461,22 +540,35 @@ export const ParentsPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
+                            disabled={isInactive}
                             onClick={() => openLinkStudentModal(parent)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400"
+                            title={isInactive ? 'Reactivate parent account to link students' : 'Link student to parent'}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:text-emerald-400"
                           >
                             <Link2 className="h-3.5 w-3.5" /> Link Student
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingParent(parent)}
-                            className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400 dark:hover:bg-red-950/30"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" /> Remove
-                          </button>
+                          {isInactive ? (
+                            <button
+                              type="button"
+                              onClick={() => setStatusActionTarget({ parent, nextStatus: 'Active' })}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/30 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" /> Reactivate
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setStatusActionTarget({ parent, nextStatus: 'Inactive' })}
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50"
+                            >
+                              <UserX className="h-3.5 w-3.5" /> Deactivate
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -793,6 +885,12 @@ export const ParentsPage: React.FC = () => {
                     {viewingParent.hasPassword ? 'Recorded (Admin Only)' : 'Not Set'}
                   </strong>
                 </div>
+                <div>
+                  <span className="text-slate-500">Account Status:</span>{' '}
+                  <span className="ml-1 inline-block align-middle">
+                    {renderParentStatusBadge(viewingParent.status || 'Active')}
+                  </span>
+                </div>
                 <div className="sm:col-span-2"><span className="text-slate-500">Address:</span> <strong>{viewingParent.address}</strong></div>
               </div>
 
@@ -803,8 +901,10 @@ export const ParentsPage: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={(viewingParent.status || 'Active') === 'Inactive'}
                     onClick={() => openLinkStudentModal(viewingParent)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-blue-900 px-3 py-1.5 font-semibold text-white hover:bg-blue-950"
+                    title={(viewingParent.status || 'Active') === 'Inactive' ? 'Reactivate parent account to link students' : 'Link student'}
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-900 px-3 py-1.5 font-semibold text-white hover:bg-blue-950 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Link2 className="h-3.5 w-3.5" /> Link Existing Student
                   </button>
@@ -981,29 +1081,42 @@ export const ParentsPage: React.FC = () => {
       </Modal>
 
       <ConfirmDialog
-        open={Boolean(deletingParent)}
-        onClose={() => setDeletingParent(null)}
+        open={Boolean(statusActionTarget)}
+        onClose={() => setStatusActionTarget(null)}
         onConfirm={() => {
-          if (!deletingParent) return;
-          const res = deleteParent(deletingParent.id);
+          if (!statusActionTarget) return;
+          const { parent, nextStatus } = statusActionTarget;
+          const res = updateParentStatus(parent.id, nextStatus);
           if (res.ok) {
-            showToast('success', 'Parent Removed', res.message);
-            if (viewingParent?.id === deletingParent.id) {
-              setViewingParent(null);
+            showToast(
+              'success',
+              nextStatus === 'Inactive' ? 'Parent Deactivated' : 'Parent Reactivated',
+              res.message
+            );
+            if (viewingParent?.id === parent.id) {
+              setViewingParent((prev) => (prev ? { ...prev, status: nextStatus } : prev));
             }
           } else {
-            showToast('error', 'Remove Failed', res.message);
+            showToast('error', 'Action Failed', res.message);
           }
-          setDeletingParent(null);
+          setStatusActionTarget(null);
         }}
-        title="Remove Parent Record?"
-        message={
-          deletingParent
-            ? `Are you sure you want to remove ${deletingParent.fullName} (${deletingParent.id})? Any linked students will remain in the system as unlinked.`
-            : ''
+        title={
+          statusActionTarget?.nextStatus === 'Inactive'
+            ? 'Deactivate Parent Account'
+            : 'Reactivate Parent Account'
         }
-        confirmLabel="Remove Parent"
-        danger
+        message={
+          statusActionTarget?.nextStatus === 'Inactive'
+            ? 'Are you sure you want to deactivate this parent account?'
+            : 'Are you sure you want to reactivate this parent account?'
+        }
+        confirmLabel={
+          statusActionTarget?.nextStatus === 'Inactive'
+            ? 'Confirm Deactivation'
+            : 'Confirm Reactivation'
+        }
+        danger={statusActionTarget?.nextStatus === 'Inactive'}
       />
     </div>
   );

@@ -147,6 +147,7 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       email: 'tariq.mahmood@example.com',
       occupation: 'Civil Engineer',
       address: 'House 42-B, Model Town Link Road, Lahore',
+      status: 'Active',
       createdAt: '2022-04-02',
     },
     {
@@ -158,6 +159,7 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       email: 'nadia.farooq@example.com',
       occupation: 'Senior Pharmacist',
       address: '19-A Gulberg III, Lahore',
+      status: 'Active',
       createdAt: '2023-03-18',
     },
     {
@@ -169,6 +171,7 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       email: 'imran.qureshi@example.com',
       occupation: 'Chartered Accountant',
       address: '88 Johar Town Block G, Lahore',
+      status: 'Active',
       createdAt: '2023-04-05',
     },
     {
@@ -180,6 +183,7 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       email: 'kamran.siddiqui@example.com',
       occupation: 'Business Owner',
       address: '14-C Faisal Town, Lahore',
+      status: 'Active',
       createdAt: '2024-03-25',
     },
     {
@@ -191,6 +195,7 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       email: 'salman.raza@example.com',
       occupation: 'Cardiologist',
       address: '55 DHA Phase 4, Sector CC, Lahore',
+      status: 'Active',
       createdAt: '2024-04-01',
     },
     {
@@ -202,6 +207,7 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       email: 'rashid.minhas@example.com',
       occupation: 'Bank Manager',
       address: '27 Garden Town, Lahore',
+      status: 'Active',
       createdAt: '2024-04-10',
     },
     {
@@ -213,6 +219,7 @@ export const INITIAL_SEED_DATA: SchoolDatabase = {
       email: 'samina.khalid@example.com',
       occupation: 'Architect',
       address: '102 Bahria Town Sector C, Lahore',
+      status: 'Active',
       createdAt: '2025-03-20',
     },
   ],

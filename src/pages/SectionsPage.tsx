@@ -67,10 +67,14 @@ export const SectionsPage: React.FC = () => {
       .map((sec) => {
         const cls = db.classes.find((c) => c.id === sec.classId);
         const teacher = db.teachers.find((t) => t.id === sec.classTeacherId);
-        const enrollments = db.enrollments.filter((e) => e.sessionId === selectedSessionId && e.sectionId === sec.id);
+        const enrollments = db.enrollments.filter((e) => {
+          if (e.sessionId !== selectedSessionId || e.sectionId !== sec.id) return false;
+          const stu = db.students.find((st) => st.id === e.studentId);
+          return stu?.status !== 'Left';
+        });
         return { sec, cls, teacher, enrollments };
       });
-  }, [db.sections, db.classes, db.teachers, db.enrollments, selectedSessionId, classFilter, search]);
+  }, [db.sections, db.classes, db.teachers, db.enrollments, db.students, selectedSessionId, classFilter, search]);
 
   const sessionTransfers = useMemo(
     () => db.sectionTransfers.filter((t) => t.sessionId === selectedSessionId),
@@ -78,8 +82,13 @@ export const SectionsPage: React.FC = () => {
   );
 
   const sessionEnrollments = useMemo(
-    () => db.enrollments.filter((e) => e.sessionId === selectedSessionId),
-    [db.enrollments, selectedSessionId]
+    () =>
+      db.enrollments.filter((e) => {
+        if (e.sessionId !== selectedSessionId) return false;
+        const stu = db.students.find((s) => s.id === e.studentId);
+        return stu?.status !== 'Left';
+      }),
+    [db.enrollments, db.students, selectedSessionId]
   );
 
   const unenrolledStudents = useMemo(() => {
@@ -529,7 +538,7 @@ export const SectionsPage: React.FC = () => {
                         <td className="px-3 py-2 font-semibold">{stu?.fullName}</td>
                         <td className="px-3 py-2"><StatusLabel status={e.status} /></td>
                         <td className="px-3 py-2 text-right">
-                          {!isSelectedSessionReadOnly && (
+                          {!isSelectedSessionReadOnly && stu?.status !== 'Left' && (
                             <button
                               type="button"
                               onClick={() => {

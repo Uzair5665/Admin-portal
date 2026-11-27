@@ -9,12 +9,15 @@ import {
   Printer,
   Search,
   Upload,
+  UserX,
+  XCircle,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { useToast } from '../context/ToastContext';
 import { Student, StudentStatus } from '../types/school';
 import { calculateGrade, exportToCsv, formatCurrency, formatDateShort } from '../utils/exportPrint';
 import {
+  ConfirmDialog,
   EmptyState,
   Modal,
   Pagination,
@@ -46,6 +49,7 @@ export const StudentsPage: React.FC = () => {
     generateNextStudentId,
     addStudent,
     updateStudent,
+    markStudentLeft,
   } = useSchool();
   const { showToast } = useToast();
 
@@ -72,6 +76,19 @@ export const StudentsPage: React.FC = () => {
   const [profileStudent, setProfileStudent] = useState<Student | null>(null);
   const [profileTab, setProfileTab] = useState<ProfileTab>('Overview');
   const [printOpen, setPrintOpen] = useState(false);
+  const [confirmLeftStudent, setConfirmLeftStudent] = useState<Student | null>(null);
+
+  const renderStudentStatusBadge = (studentStatus: StudentStatus) => {
+    if (studentStatus === 'Left') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-red-700 dark:border-red-800/70 dark:bg-red-950/40 dark:text-red-300">
+          <XCircle className="h-3.5 w-3.5 shrink-0" />
+          <span>Left</span>
+        </span>
+      );
+    }
+    return <StatusLabel status={studentStatus} />;
+  };
 
   // Form State
   const [fullName, setFullName] = useState('');
@@ -546,10 +563,9 @@ export const StudentsPage: React.FC = () => {
             aria-label="Filter by status"
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-blue-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           >
-            <option value="all">All Statuses</option>
-            <option value="Active">Active</option>
-            <option value="Left">Left</option>
-            <option value="Transferred">Transferred</option>
+            <option value="all">All Students</option>
+            <option value="Active">Active Students</option>
+            <option value="Left">Left Students</option>
           </select>
         </div>
 
@@ -598,7 +614,7 @@ export const StudentsPage: React.FC = () => {
                         <p className="text-[11px] text-slate-500">{student.gender} · {student.phone}</p>
                       </div>
                     </div>
-                    <StatusLabel status={student.status} />
+                    {renderStudentStatusBadge(student.status)}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-[11px] dark:bg-slate-800/50">
@@ -640,6 +656,14 @@ export const StudentsPage: React.FC = () => {
                       className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400"
                     >
                       <Edit3 className="h-3.5 w-3.5" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={student.status === 'Left'}
+                      onClick={() => setConfirmLeftStudent(student)}
+                      className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50"
+                    >
+                      <UserX className="h-3.5 w-3.5" /> Student Left
                     </button>
                   </div>
                 </div>
@@ -737,7 +761,7 @@ export const StudentsPage: React.FC = () => {
                         {formatDateShort(student.admissionDate)}
                       </td>
                       <td className={`px-4 ${cellPy}`}>
-                        <StatusLabel status={student.status} />
+                        {renderStudentStatusBadge(student.status)}
                       </td>
                       <td className={`px-4 ${cellPy} text-right`}>
                         <div className="inline-flex items-center gap-1.5">
@@ -757,6 +781,15 @@ export const StudentsPage: React.FC = () => {
                             className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-blue-950/30"
                           >
                             <Edit3 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={student.status === 'Left'}
+                            onClick={() => setConfirmLeftStudent(student)}
+                            title={student.status === 'Left' ? 'Student is already marked as Left' : 'Mark student as Left'}
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50"
+                          >
+                            <UserX className="h-3.5 w-3.5" /> Student Left
                           </button>
                         </div>
                       </td>
@@ -1078,7 +1111,7 @@ export const StudentsPage: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <StatusLabel status={profileStudent.status} />
+                {renderStudentStatusBadge(profileStudent.status)}
               </div>
 
               {/* 8 Profile Tabs */}
@@ -1430,6 +1463,27 @@ export const StudentsPage: React.FC = () => {
           </tbody>
         </table>
       </PrintPreviewModal>
+
+      <ConfirmDialog
+        open={Boolean(confirmLeftStudent)}
+        onClose={() => setConfirmLeftStudent(null)}
+        onConfirm={() => {
+          if (!confirmLeftStudent) return;
+          const res = markStudentLeft(confirmLeftStudent.id);
+          showToast(
+            res.ok ? 'success' : 'error',
+            res.ok ? 'Student Marked as Left' : 'Action Blocked',
+            res.message
+          );
+          if (res.ok && profileStudent?.id === confirmLeftStudent.id) {
+            setProfileStudent((prev) => (prev ? { ...prev, status: 'Left' } : prev));
+          }
+        }}
+        title="Mark Student as Left"
+        message="Are you sure you want to mark this student as Left?"
+        confirmLabel="Confirm"
+        danger
+      />
     </div>
   );
 };

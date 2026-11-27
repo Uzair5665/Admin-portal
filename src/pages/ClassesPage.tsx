@@ -28,10 +28,14 @@ export const ClassesPage: React.FC = () => {
       .sort((a, b) => a.numericLevel - b.numericLevel)
       .map((cls) => {
         const sections = db.sections.filter((s) => s.sessionId === selectedSessionId && s.classId === cls.id);
-        const enrollments = db.enrollments.filter((e) => e.sessionId === selectedSessionId && e.classId === cls.id);
+        const enrollments = db.enrollments.filter((e) => {
+          if (e.sessionId !== selectedSessionId || e.classId !== cls.id) return false;
+          const stu = db.students.find((st) => st.id === e.studentId);
+          return stu?.status !== 'Left';
+        });
         return { cls, sections, studentCount: enrollments.length, enrollments };
       });
-  }, [db.classes, db.sections, db.enrollments, selectedSessionId, search]);
+  }, [db.classes, db.sections, db.enrollments, db.students, selectedSessionId, search]);
 
   const openAdd = () => {
     setEditingClass(null);
@@ -342,7 +346,11 @@ export const ClassesPage: React.FC = () => {
       >
         {detailClass && (() => {
           const sections = db.sections.filter((s) => s.sessionId === selectedSessionId && s.classId === detailClass.id);
-          const enrollments = db.enrollments.filter((e) => e.sessionId === selectedSessionId && e.classId === detailClass.id);
+          const enrollments = db.enrollments.filter((e) => {
+            if (e.sessionId !== selectedSessionId || e.classId !== detailClass.id) return false;
+            const stu = db.students.find((st) => st.id === e.studentId);
+            return stu?.status !== 'Left';
+          });
           const assignedSubjects = db.subjects.filter((sub) => detailClass.subjectIds.includes(sub.id));
 
           return (

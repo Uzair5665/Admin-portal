@@ -70,6 +70,8 @@ export interface PromotionRecord {
   remarks: string;
 }
 
+export type ParentStatus = 'Active' | 'Inactive';
+
 export interface Parent {
   id: string; // Unique ID, e.g., "MSS-PAR-2001"
   fullName: string;
@@ -80,6 +82,7 @@ export interface Parent {
   email: string;
   occupation: string;
   address: string;
+  status: ParentStatus;
   hasPassword?: boolean;
   createdAt: string;
 }
